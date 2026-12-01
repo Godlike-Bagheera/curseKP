@@ -1,284 +1,332 @@
-
 # -*- coding: utf-8 -*-
-"""make_mockups.py — фирменные макеты экранов curseach (ЭЛТ-монитор, JetBrains Mono).
-Шрифты JBM-*.ttf (mockup_fonts/) собраны из переменного JetBrains Mono проекта curseach.
-Запуск: python make_mockups.py  -> mockup_{login,scanner,history,vulns,report}.png рядом."""
-from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageChops
+"""make_mockups.py — каркасные (wireframe) макеты экранов сканера REST API.
+Серо-белая палитра: текст + серые блоки-заглушки, без фирменных цветов.
+Запуск: python3 make_mockups.py  (рядом с репозиторием curseKP)
+"""
 import os
-S = 1
-BG=(5,5,5); FG=(0,255,65); DIM=(127,191,128); LINE=(31,95,31); PANEL=(10,31,10)
-CRIT=(255,0,68); HIGH=(213,0,249); MED=(255,179,0); LOW=(0,255,65)
-CYAN=(0,191,255); ERROR=(255,0,68); BLACK=(0,0,0); WHITE=(255,255,255)
-_HERE=os.path.dirname(os.path.abspath(__file__))
-FONTDIR=os.path.join(_HERE,"mockup_fonts"); OUT=_HERE
-_fc={}
-def F(weight,size):
-    key=(weight,round(size*S))
-    if key not in _fc:
-        p=os.path.join(FONTDIR,f"JBM-{weight}.ttf")
-        if not os.path.exists(p): p=os.path.join(FONTDIR,"JBM-Bold.ttf")
-        _fc[key]=ImageFont.truetype(p,round(size*S))
-    return _fc[key]
-def tw(s,font,tracking=0):
-    if not s: return 0
-    return sum(font.getlength(c) for c in s)+tracking*S*(len(s)-1)
-class Screen:
-    def __init__(self,w=1600,h=1000,bg=BG):
-        self.w,self.h=w,h
-        self.base=Image.new("RGB",(w*S,h*S),bg); self.dr=ImageDraw.Draw(self.base)
-        self.glow=Image.new("RGB",(w*S,h*S),(0,0,0)); self.gdr=ImageDraw.Draw(self.glow)
-        self.warn=[]
-    def rect(self,x,y,w,h,fill=None,outline=None,lw=2):
-        self.dr.rectangle([x*S,y*S,(x+w)*S,(y+h)*S],fill=fill,outline=outline,width=max(1,round(lw*S)))
-    def line(self,x1,y1,x2,y2,color,lw=2):
-        self.dr.line([x1*S,y1*S,x2*S,y2*S],fill=color,width=max(1,round(lw*S)))
-    def text(self,x,y,s,weight="SemiBold",size=17,color=FG,tracking=0,anchor="la",glow=0,maxw=None):
-        f=F(weight,size); wpx=tw(s,f,tracking)
-        if maxw is not None and wpx>maxw*S: self.warn.append(f"overflow {s[:28]!r} {wpx/S:.0f}>{maxw}")
-        asc,desc=f.getmetrics(); hpx=asc+desc
-        if anchor[0]=="m": x-=wpx/S/2
-        elif anchor[0]=="r": x-=wpx/S
-        if len(anchor)>1 and anchor[1]=="m": y-=hpx/S/2
-        px,py=x*S,y*S
-        if tracking:
-            cx=px
-            for ch in s:
-                self.dr.text((cx,py),ch,font=f,fill=color)
-                if glow: self.gdr.text((cx,py),ch,font=f,fill=color)
-                cx+=f.getlength(ch)+tracking*S
+from PIL import Image, ImageDraw, ImageFont
+
+def _font_path():
+    try:
+        import matplotlib
+        p = os.path.join(os.path.dirname(matplotlib.__file__), "mpl-data", "fonts", "ttf")
+        if os.path.exists(os.path.join(p, "DejaVuSans.ttf")):
+            return p + "/DejaVuSans.ttf", p + "/DejaVuSans-Bold.ttf", p + "/DejaVuSansMono.ttf", p + "/DejaVuSansMono-Bold.ttf"
+    except Exception:
+        pass
+    b = os.path.join(os.path.dirname(__file__), "mockup_fonts")
+    return b+"/JBM-Regular.ttf", b+"/JBM-Bold.ttf", b+"/JBM-Regular.ttf", b+"/JBM-Bold.ttf"
+
+FR, FB, FM, FMB = _font_path()
+INK="#333333"; SUB="#666666"; MUT="#9A9A9A"; LINE="#C9C9C9"; LINED="#A6A6A6"
+PANEL="#FAFAFA"; BLOCK="#E4E4E4"; BLOCK2="#D4D4D4"; WHITE="#FFFFFF"; HEAD="#EFEFEF"
+
+class WF:
+    def __init__(self, w=1600, h=1000, bg=WHITE):
+        self.W, self.H = w, h
+        self.im = Image.new("RGB", (w, h), bg)
+        self.d = ImageDraw.Draw(self.im)
+        self._fc = {}
+    def f(self, s, bold=False, mono=False):
+        k=(s,bold,mono)
+        if k not in self._fc:
+            path = (FMB if bold else FM) if mono else (FB if bold else FR)
+            self._fc[k]=ImageFont.truetype(path, s)
+        return self._fc[k]
+    def t(self, x, y, s, size=22, color=INK, bold=False, mono=False, anchor="la"):
+        self.d.text((x,y), s, font=self.f(size,bold,mono), fill=color, anchor=anchor)
+    def tw(self, s, size=22, bold=False, mono=False):
+        return self.f(size,bold,mono).getbbox(s)[2]
+    def box(self, x, y, w, h, fill=None, outline=LINE, width=2, r=8, dash=False):
+        if dash:
+            self.d.rounded_rectangle((x,y,x+w,y+h), radius=r, fill=fill, outline=None)
+            # пунктирная рамка
+            step=10
+            for xx in range(int(x)+r, int(x+w)-r, step*2):
+                self.d.line((xx,y,xx+step,y), fill=outline, width=width)
+                self.d.line((xx,y+h,xx+step,y+h), fill=outline, width=width)
+            for yy in range(int(y)+r, int(y+h)-r, step*2):
+                self.d.line((x,yy,x,yy+step), fill=outline, width=width)
+                self.d.line((x+w,yy,x+w,yy+step), fill=outline, width=width)
         else:
-            self.dr.text((px,py),s,font=f,fill=color)
-            if glow: self.gdr.text((px,py),s,font=f,fill=color)
-        return wpx/S
-    def panel(self,x,y,w,h,label=None,outline=LINE,fill=None,labelcolor=FG):
-        self.rect(x,y,w,h,fill=fill or (6,18,6),outline=outline,lw=2)
-        if label: self.text(x+18,y+14,label,"Bold",16,labelcolor,tracking=3,glow=6)
-    def button(self,x,y,w,h,label,color=FG,filled=False,size=15,tracking=3,glow=6):
-        if filled:
-            self.rect(x,y,w,h,fill=color,outline=color,lw=2)
-            self.text(x+w/2,y+h/2,label,"Bold",size,BG,tracking,anchor="mm")
-        else:
-            self.rect(x,y,w,h,fill=(4,10,4),outline=color,lw=2)
-            self.text(x+w/2,y+h/2,label,"Bold",size,color,tracking,anchor="mm",glow=glow)
-    def finalize(self,scanlines=True,vignette=True):
-        if self.glow.getbbox():
-            g=self.glow.filter(ImageFilter.GaussianBlur(3.0*S))
-            self.base=ImageChops.screen(self.base,g)
-        if scanlines:
-            ov=Image.new("RGBA",(self.w*S,self.h*S),(0,0,0,0)); od=ImageDraw.Draw(ov)
-            for yy in range(0,self.h*S,3*S):
-                od.line([(0,yy),(self.w*S,yy)],fill=(0,0,0,22),width=max(1,S))
-            self.base=Image.alpha_composite(self.base.convert("RGBA"),ov).convert("RGB")
-        if vignette:
-            mask=Image.new("L",(self.w*S,self.h*S),0); md=ImageDraw.Draw(mask)
-            md.ellipse([-self.w*S*0.25,-self.h*S*0.35,self.w*S*1.25,self.h*S*1.35],fill=255)
-            mask=mask.filter(ImageFilter.GaussianBlur(60*S))
-            dark=Image.new("RGB",(self.w*S,self.h*S),(0,0,0))
-            self.base=Image.composite(self.base,dark,mask)
-        return self.base.resize((self.w,self.h),Image.LANCZOS)
-    def save(self,path,**kw):
-        im=self.finalize(**kw); im.save(path)
-        if self.warn: print("WARN",os.path.basename(path),self.warn[:10])
-        print("saved",os.path.basename(path),im.size)
-def header(sc,user="admin",active_btn=None):
-    sc.text(40,30,"DEVSECOPS // СКАНЕР REST API","Bold",26,FG,tracking=4,glow=10)
-    items=[("ПОЛЬЗОВАТЕЛЬ: "+user,FG,"badge"),("О ПРОЕКТЕ",CYAN,"btn"),("СПРАВОЧНИК УЯЗВИМОСТЕЙ",CYAN,"btn"),("ВЫЙТИ",ERROR,"btn")]
-    widths=[]
-    for label,col,kind in items:
-        f=F("Bold",15); wpx=tw(label,f,2 if kind=="badge" else 3)/S
-        widths.append(wpx+(32 if kind=="badge" else 40))
-    total=sum(widths)+12*(len(items)-1); x=1560-total
-    for (label,col,kind),bw in zip(items,widths):
-        if kind=="badge":
-            sc.rect(x,32,bw,40,fill=PANEL,outline=FG,lw=2); sc.text(x+bw/2,52,label,"Bold",15,FG,2,anchor="mm",glow=5)
-        else:
-            sc.button(x,32,bw,40,label,col,filled=(active_btn==label),size=15,tracking=3)
-        x+=bw+12
-    sc.line(40,92,1560,92,FG,3)
-def tabs(sc,active="СКАНЕР"):
-    y=112
-    for i,name in enumerate(["СКАНЕР","ИСТОРИЯ"]):
-        label=f"[ {name} ]"; f=F("Bold",17); wpx=tw(label,f,3)/S+52; x=40+i*(wpx+10)
-        if name==active:
-            sc.rect(x,y,wpx,46,fill=FG,outline=FG,lw=2); sc.text(x+wpx/2,y+23,label,"Bold",17,BG,3,anchor="mm")
-        else:
-            sc.rect(x,y,wpx,46,fill=(4,10,4),outline=LINE,lw=2); sc.text(x+wpx/2,y+23,label,"Bold",17,DIM,3,anchor="mm")
-    sc.line(40,y+48,1560,y+48,LINE,2)
-def button_row(sc,x,y,total_w,h,items,gap=12,pad=36,size=15,tracking=3):
-    f=F("Bold",size); widths=[tw(l,f,tracking)/S+pad for l,_,_ in items]
-    tot=sum(widths)+gap*(len(items)-1)
-    if tot>total_w:
-        k=(total_w-gap*(len(items)-1))/sum(widths); widths=[w*k for w in widths]
-    cx=x
-    for (label,col,filled),bw in zip(items,widths):
-        sc.button(cx,y,bw,h,label,col,filled=filled,size=size,tracking=tracking); cx+=bw+gap
-def checkbox(sc,x,y,size=20,checked=False):
-    sc.rect(x,y,size,size,fill=FG if checked else BLACK,outline=FG,lw=2)
-    if checked:
-        sc.line(x+4,y+size/2,x+size*0.42,y+size-5,BG,3); sc.line(x+size*0.42,y+size-5,x+size-4,y+4,BG,3)
+            self.d.rounded_rectangle((x,y,x+w,y+h), radius=r, fill=fill, outline=outline, width=width)
+    def bar(self, x, y, w, h=14, fill=BLOCK, r=4):
+        self.d.rounded_rectangle((x,y,x+w,y+h), radius=r, fill=fill)
+    def label(self, x, y, s):
+        self.t(x, y, ">", 24, MUT, bold=True); self.t(x+26, y, s, 24, INK, bold=True)
+    def inp(self, x, y, w, h, txt, mono=True, ph=False):
+        self.box(x,y,w,h, fill=WHITE, outline=LINED, width=2, r=6)
+        self.t(x+14, y+h//2, txt, 21, MUT if ph else SUB, mono=mono, anchor="lm")
+    def btn(self, x, y, txt, h=46, primary=False, size=20, pad=22):
+        w = self.tw(txt,size,bold=True)+pad*2
+        self.box(x,y,w,h, fill=BLOCK2 if primary else WHITE, outline=LINED if primary else LINE, width=2, r=6)
+        self.t(x+w//2, y+h//2, txt, size, INK if primary else SUB, bold=True, anchor="mm")
+        return w
+    def chk(self, x, y, checked=False, s=22):
+        self.box(x,y,s,s, fill=WHITE, outline=LINED, width=2, r=3)
+        if checked:
+            self.d.line((x+4,y+s//2,x+s//2-1,y+s-5), fill=SUB, width=3)
+            self.d.line((x+s//2-1,y+s-5,x+s-4,y+4), fill=SUB, width=3)
+    def header(self):
+        self.t(40, 34, "DEVSECOPS // СКАНЕР REST API", 34, INK, bold=True)
+        bx=self.W-330
+        self.box(bx, 40, 290, 42, fill=PANEL, outline=LINE, width=2, r=6)
+        self.t(bx+16, 61, "ПОЛЬЗОВАТЕЛЬ: admin", 19, SUB, anchor="lm")
+        x=self.W-40
+        for s in ["ВЫЙТИ","СПРАВОЧНИК УЯЗВИМОСТЕЙ","О ПРОЕКТЕ"]:
+            w=self.tw(s,19,bold=True); x-=w
+            self.t(x, 100, s, 19, SUB if s!="ВЫЙТИ" else INK, bold=True)
+            x-=36
+        self.d.line((40,132,self.W-40,132), fill=LINE, width=2)
+    def tabs(self, active="СКАНЕР"):
+        x=40; y=152
+        for s in ["СКАНЕР","ИСТОРИЯ"]:
+            w=self.tw(s,22,bold=True)+44
+            if s==active:
+                self.box(x,y,w,48, fill=WHITE, outline=INK, width=3, r=6)
+                self.t(x+w//2,y+24,s,22,INK,bold=True,anchor="mm")
+            else:
+                self.box(x,y,w,48, fill=PANEL, outline=LINE, width=2, r=6)
+                self.t(x+w//2,y+24,s,22,MUT,bold=True,anchor="mm")
+            x+=w+16
+        self.d.line((40,214,self.W-40,214), fill=LINE, width=2)
+    def save(self, name):
+        self.im.save(os.path.join(os.path.dirname(__file__), name))
+        print("  ", name, self.im.size)
 
 def login():
-    sc=Screen(1600,1000); sc.rect(20,20,1560,960,outline=(10,40,10),lw=2)
-    cx=800; pw=560; px=cx-pw/2; py=210; ph=560
-    sc.rect(px,py,pw,ph,fill=(6,18,6),outline=FG,lw=2); sc.rect(px,py,pw,6,fill=FG)
-    sc.text(cx,py+70,"DEVSECOPS // ВХОД","Bold",30,FG,tracking=5,anchor="ma",glow=12)
-    sc.text(cx,py+120,"СКАНЕР REST API","Bold",20,DIM,tracking=6,anchor="ma",glow=4)
-    sc.line(px+50,py+165,px+pw-50,py+165,LINE,2)
-    fx=px+60; fw=pw-120
-    sc.text(fx,py+205,"ЛОГИН","Bold",13,DIM,tracking=3)
-    sc.rect(fx,py+230,fw,52,fill=BLACK,outline=FG,lw=2); sc.text(fx+16,py+256,"admin","Medium",18,FG,anchor="lm",glow=5)
-    sc.text(fx,py+315,"ПАРОЛЬ","Bold",13,DIM,tracking=3)
-    sc.rect(fx,py+340,fw,52,fill=BLACK,outline=LINE,lw=2); sc.text(fx+16,py+366,"••••••••","Medium",18,FG,anchor="lm",glow=5)
-    sc.button(fx,py+425,fw,56,"ВОЙТИ",FG,filled=True,size=18,tracking=6)
-    sc.text(cx,py+515,"GUEST / GUEST — только просмотр","Medium",14,DIM,tracking=1,anchor="ma")
-    sc.text(cx,940,"ЭЛТ-ТЕРМИНАЛ · АВТОРИЗАЦИЯ · РОЛИ: ADMIN / GUEST","Medium",12,(40,90,40),tracking=3,anchor="ma")
-    sc.save(os.path.join(OUT,"mockup_login.png"))
+    d=WF()
+    d.t(800, 120, "DEVSECOPS // ВХОД", 40, INK, bold=True, anchor="mm")
+    d.t(800, 168, "СКАНЕР REST API", 24, SUB, anchor="mm")
+    px,py,pw,ph=490,220,620,560
+    d.box(px,py,pw,ph, fill=PANEL, outline=LINE, width=2, r=12)
+    d.t(px+50,py+48,"ЛОГИН",20,SUB,bold=True)
+    d.inp(px+50,py+80,pw-100,50,"admin")
+    d.t(px+50,py+168,"ПАРОЛЬ",20,SUB,bold=True)
+    d.inp(px+50,py+200,pw-100,50,"••••••••")
+    bw=240; bx=px+(pw-bw)//2
+    d.box(bx,py+300,bw,56, fill=BLOCK2, outline=LINED, width=2, r=8)
+    d.t(bx+bw//2,py+328,"ВОЙТИ",22,INK,bold=True,anchor="mm")
+    d.d.line((px+50,py+400,px+pw-50,py+400), fill=LINE, width=2)
+    d.t(px+pw//2,py+430,"GUEST / GUEST — только просмотр",19,MUT,anchor="mm")
+    d.bar(px+170,py+470,280,12,fill=BLOCK)
+    d.bar(px+210,py+494,200,12,fill=BLOCK)
+    d.save("mockup_login.png")
+
 def scanner():
-    sc=Screen(1600,1000); header(sc); tabs(sc,"СКАНЕР")
-    sc.panel(40,176,1520,96,"> ЦЕЛЕВОЙ URL")
-    sc.rect(58,224,1180,40,fill=BLACK,outline=FG,lw=2); sc.text(72,244,"http://127.0.0.1:8000","Medium",16,FG,anchor="lm",glow=4)
-    sc.button(1250,224,140,40,"ЗАПУСТИТЬ",FG,filled=True,size=14,tracking=2)
-    sc.button(1402,224,140,40,"ОСТАНОВИТЬ",ERROR,size=14,tracking=2)
-    sc.panel(40,288,1520,96,"> РЕЖИМ СКАНИРОВАНИЯ"); mw=(1484-24)/3
-    for i,(m,act) in enumerate([("БЫСТРЫЙ",False),("ПОЛНЫЙ",True),("СВОЙ",False)]):
-        x=58+i*(mw+12)
-        if act: sc.rect(x,336,mw,40,fill=PANEL,outline=FG,lw=2); sc.text(x+mw/2,356,m,"Bold",16,FG,3,anchor="mm",glow=7)
-        else: sc.rect(x,336,mw,40,fill=(4,10,4),outline=LINE,lw=2); sc.text(x+mw/2,356,m,"Bold",16,DIM,3,anchor="mm")
-    sc.panel(40,400,1520,176,"> АВТОРИЗАЦИЯ"); bw=(1484-12)/2
-    for i,(title,col,login_v) in enumerate([("АККАУНТ 1 — ОСНОВНОЙ («АЛИСА»)",FG,"alice"),("АККАУНТ 2 — ЧУЖОЙ АККАУНТ («БОБ»)",MED,"bob")]):
-        x=58+i*(bw+12); sc.rect(x,448,bw,116,fill=(4,12,4),outline=col,lw=2)
-        sc.text(x+16,462,title,"Bold",13,col,2,glow=4); fw=(bw-32-16)/2
-        for j,(lab,val) in enumerate([("ЛОГИН",login_v),("ПАРОЛЬ","••••••••")]):
-            fx=x+16+j*(fw+16); sc.text(fx,492,lab,"Bold",11,DIM,2)
-            sc.rect(fx,510,fw,38,fill=BLACK,outline=LINE,lw=2); sc.text(fx+12,529,val,"Medium",15,FG,anchor="lm",glow=3)
-    stats=[("КРИТИЧНО","7",CRIT),("ВЫСОКО","8",HIGH),("СРЕДНЕ","17",MED),("НИЗКО","7",LOW),("ОЦЕНКА","0",CRIT),("СТАТУС","ЗАВЕРШЕНО",FG),("ЗАПРОСОВ","714/3000",CYAN)]
-    sw=(1520-12*6)/7
-    for i,(lab,val,col) in enumerate(stats):
-        x=40+i*(sw+12); sc.rect(x,592,sw,92,fill=(6,18,6),outline=col,lw=2)
-        sc.text(x+sw/2,606,lab,"Bold",12,DIM,2,anchor="ma")
-        vsz=30 if len(val)<=3 else (18 if len(val)<=6 else 17)
-        sc.text(x+sw/2,648,val,"Bold",vsz,col,1,anchor="mm",glow=8)
-    sc.rect(40,700,1520,14,fill=PANEL,outline=LINE,lw=2); sc.rect(42,702,1516,10,fill=FG)
-    sc.rect(40,730,1520,180,fill=BLACK,outline=LINE,lw=2)
-    log=[("[14:31:02] > запуск сканирования: http://127.0.0.1:8000 (режим: полный)",DIM),
-         ("[14:31:02] > OpenAPI: найдено 24 эндпоинта, 27 поверхностей атаки",DIM),
-         ("[14:31:05] [!] КРИТИЧНО: SQL-инъекция — GET /api/users/{id} (param: id)",CRIT),
-         ("[14:31:06] [!] КРИТИЧНО: IDOR (BOLA) — GET /api/orders/{id}",CRIT),
-         ("[14:31:09] [WARN] СРЕДНЕ: отражённый XSS — GET /api/search?q=",MED),
-         ("[14:31:12] > проверок выполнено: 34/34 · запросов: 714/3000",DIM),
-         ("[14:31:12] [OK] сканирование завершено · найдено 39 уязвимостей · оценка 0/100",FG)]
-    for i,(ln,col) in enumerate(log): sc.text(56,746+i*24,ln,"Medium",14,col,glow=4 if col!=DIM else 0)
-    button_row(sc,40,928,1520,44,[("СФОРМИРОВАТЬ ОТЧЁТ (HTML / PDF)",FG,True),("ЭКСПОРТ JSON",CYAN,False),("ЭКСПОРТ CSV",CYAN,False),("ЭКСПОРТ EXCEL",CYAN,False)],size=14,tracking=2)
-    sc.save(os.path.join(OUT,"mockup_scanner.png"))
+    d=WF(); d.header(); d.tabs("СКАНЕР")
+    x=40; w=660; y=240
+    d.label(x,y,"ЦЕЛЕВОЙ URL"); y+=34
+    d.inp(x,y,w,48,"http://127.0.0.1:8000"); y+=64
+    bw=d.btn(x,y,"ЗАПУСТИТЬ",primary=True); d.btn(x+bw+16,y,"ОСТАНОВИТЬ"); y+=78
+    d.label(x,y,"РЕЖИМ СКАНИРОВАНИЯ"); y+=34
+    mx=x
+    for s,act in [("БЫСТРЫЙ",False),("ПОЛНЫЙ",True),("СВОЙ",False)]:
+        ww=d.tw(s,19,bold=True)+36
+        d.box(mx,y,ww,42, fill=BLOCK2 if act else WHITE, outline=LINED if act else LINE, width=2, r=6)
+        d.t(mx+ww//2,y+21,s,19,INK if act else MUT,bold=True,anchor="mm"); mx+=ww+12
+    y+=66
+    d.label(x,y,"ПРОВЕРКИ (ВЫБОРОЧНЫЙ РЕЖИМ)"); y+=34
+    d.box(x,y,w,132, fill=PANEL, outline=LINE, width=2, r=8)
+    rows=[("SQL-инъекция",True),("IDOR / BOLA",True),("Заголовки безопасности",False)]
+    ry=y+14
+    for name,ck in rows:
+        d.chk(x+16,ry,ck); d.t(x+50,ry+11,name,19,SUB,anchor="lm")
+        d.bar(x+330,ry+4,240 if ck else 300,12); ry+=36
+    y+=156
+    d.label(x,y,"АВТОРИЗАЦИЯ"); y+=34
+    for title,tag,dash in [("АККАУНТ 1 — ОСНОВНОЙ («АЛИСА»)",None,False),
+                           ("АККАУНТ 2 — ЧУЖОЙ АККАУНТ («БОБ»)","чужой",True)]:
+        d.box(x,y,w,104, fill=PANEL, outline=LINED if dash else LINE, width=2, r=8, dash=dash)
+        d.t(x+16,y+12,title,19,INK,bold=True)
+        d.t(x+16,y+48,"ЛОГИН:",17,SUB,bold=True); d.t(x+110,y+48,"alice" if not dash else "bob",17,SUB,mono=True)
+        d.t(x+16,y+74,"ПАРОЛЬ:",17,SUB,bold=True); d.t(x+110,y+74,"••••••••",17,SUB,mono=True)
+        if tag:
+            tw=d.tw(tag,15,bold=True)+20
+            d.box(x+w-tw-14,y+12,tw,26, fill=BLOCK, outline=None, r=4)
+            d.t(x+w-tw//2-14,y+25,tag,15,SUB,bold=True,anchor="mm")
+        y+=120
+    rx=740; rw=820; y=240
+    cnt=[("КРИТИЧНО","0"),("ВЫСОКО","0"),("СРЕДНЕ","0"),("НИЗКО","0"),("ОЦЕНКА","100"),("СТАТУС","IDLE"),("ЗАПРОСОВ","0/3000")]
+    cw=(rw-6*10)//7; cx=rx
+    for lab,val in cnt:
+        d.box(cx,y,cw,80, fill=PANEL, outline=LINE, width=2, r=6)
+        d.t(cx+cw//2,y+22,lab,14,SUB,bold=True,anchor="mm")
+        d.t(cx+cw//2,y+54,val,22,INK,bold=True,mono=True,anchor="mm"); cx+=cw+10
+    y+=104
+    d.label(rx,y,"ПРОГРЕСС"); d.t(rx+rw,y+4,"45%",19,SUB,mono=True,anchor="ra"); y+=32
+    d.box(rx,y,rw,18, fill=HEAD, outline=LINE, width=2, r=6)
+    d.d.rounded_rectangle((rx,y,rx+int(rw*0.45),y+18), radius=6, fill=BLOCK2)
+    y+=42
+    th=430
+    d.box(rx,y,rw,th, fill=WHITE, outline=LINE, width=2, r=8)
+    d.d.rounded_rectangle((rx,y,rx+rw,y+36), radius=8, fill=HEAD)
+    d.d.rectangle((rx,y+18,rx+rw,y+36), fill=HEAD)
+    d.t(rx+14,y+18,"ЖУРНАЛ СКАНИРОВАНИЯ",16,SUB,bold=True,anchor="lm")
+    logs=["[12:04:01] > Цель: http://127.0.0.1:8000",
+          "[12:04:01] > Загрузка OpenAPI-спецификации...",
+          "[12:04:02] > Найдено эндпоинтов: 24, поверхностей: 27",
+          "[12:04:02] > Проверки: SQLi, XSS, BOLA, заголовки...",
+          "[12:04:03] [HIGH] /api/users/{id}: SQL-инъекция",
+          "[12:04:04] [CRITICAL] /api/orders: IDOR (BOLA)",
+          "[12:04:05] > Прогресс: 45% (1345/3000 запросов)",
+          "[12:04:06] [MEDIUM] Отсутствует X-Frame-Options"]
+    ly=y+52
+    for s in logs:
+        d.t(rx+14,ly,s,17,SUB,mono=True); ly+=30
+    d.bar(rx+14,ly+6,520,12); d.bar(rx+14,ly+28,420,12); d.bar(rx+14,ly+50,560,12)
+    y+=th+22
+    bx=rx
+    for s in ["СФОРМИРОВАТЬ ОТЧЁТ (HTML/PDF)","ЭКСПОРТ JSON","ЭКСПОРТ CSV","ЭКСПОРТ EXCEL"]:
+        bw=d.btn(bx,y,s,h=44,size=16,pad=14); bx+=bw+10
+    d.save("mockup_scanner.png")
+
 def history():
-    sc=Screen(1600,1000); header(sc); tabs(sc,"ИСТОРИЯ")
-    sc.panel(40,176,1520,300,"> ДИНАМИКА УЯЗВИМОСТЕЙ"); lx=1010
-    for lab,col in [("КРИТИЧНО",CRIT),("ВЫСОКО",HIGH),("СРЕДНЕ",MED),("НИЗКО",LOW)]:
-        sc.rect(lx,192,14,14,fill=col); sc.text(lx+22,199,lab,"Bold",12,DIM,1,anchor="lm"); lx+=22+tw(lab,F("Bold",12),1)/S+28
-    px,py,pw,ph=90,232,1420,200; sc.rect(px,py,pw,ph,fill=(3,8,3),outline=LINE,lw=1)
-    for v in range(0,21,5):
-        yy=py+ph-(v/20)*ph; sc.line(px,yy,px+pw,yy,(16,40,16),1); sc.text(px-12,yy,str(v),"Medium",12,DIM,anchor="rm")
-    dates=["24.11","25.11","26.11","27.11","28.11","29.11","30.11","01.12"]
-    series=[([2,3,3,5,4,6,7,7],CRIT),([1,2,4,3,5,6,8,8],HIGH),([4,6,5,9,10,12,15,17],MED),([1,2,3,4,5,6,7,7],LOW)]; n=len(dates)
-    for i,d in enumerate(dates): sc.text(px+(i/(n-1))*pw,py+ph+10,d,"Medium",12,DIM,anchor="ma")
-    for vals,col in series:
-        pts=[(px+(i/(n-1))*pw,py+ph-(v/20)*ph) for i,v in enumerate(vals)]
-        for a,b in zip(pts,pts[1:]): sc.line(a[0],a[1],b[0],b[1],col,3)
-        for xx,yy in pts: sc.rect(xx-4,yy-4,8,8,fill=col)
-    sc.panel(40,492,1520,372,"> ИСТОРИЯ СКАНИРОВАНИЙ")
-    cols=[("",44),("ID",56),("ДАТА (МСК)",190),("ЦЕЛЬ",560),("CRIT",72),("HIGH",72),("MED",72),("LOW",72),("ДЕЙСТВИЯ",300)]
-    x0=58; xs=[]; cx=x0
-    for _,w in cols: xs.append(cx); cx+=w
-    hy=540; sc.rect(x0,hy,1484,34,fill=PANEL,outline=LINE,lw=1)
-    for (lab,w),xx in zip(cols,xs):
-        if lab=="": checkbox(sc,xx+12,hy+8,18,False)
-        else: sc.text(xx+10,hy+17,lab,"Bold",13,DIM,1,anchor="lm")
-    rows=[("42","01.12.2026 14:31","http://127.0.0.1:8000",7,8,17,7,True),("41","30.11.2026 18:05","http://127.0.0.1:8000",6,6,12,6,False),
-          ("40","29.11.2026 11:47","http://127.0.0.1:8000",4,5,10,5,False),("39","28.11.2026 09:12","http://127.0.0.1:8000",3,3,6,3,False)]
-    ry=hy+34
-    for r,(sid,date,target,c,h,m,l,chk) in enumerate(rows):
-        yy=ry+r*70; sc.line(x0,yy,x0+1484,yy,LINE,1); checkbox(sc,xs[0]+12,yy+25,18,chk)
-        sc.text(xs[1]+10,yy+35,"#"+sid,"Bold",14,FG,anchor="lm",glow=3); sc.text(xs[2]+10,yy+35,date,"Medium",13,FG,anchor="lm")
-        sc.text(xs[3]+10,yy+35,target,"Medium",13,DIM,anchor="lm")
-        for k,(val,col) in enumerate([(c,CRIT),(h,HIGH),(m,MED),(l,LOW)]): sc.text(xs[4+k]+36,yy+35,str(val),"Bold",16,col,anchor="mm",glow=5)
-        ax=xs[8]+10; aw=136; ah=28
-        for k,(lab,col) in enumerate([("ОТЧЁТ",FG),("ДИАГРАММА",CYAN),("ZIP",FG),("УДАЛИТЬ",ERROR)]):
-            bx=ax+(k%2)*(aw+6); by=yy+6+(k//2)*(ah+4)
-            sc.rect(bx,by,aw,ah,fill=(4,10,4),outline=col,lw=2); sc.text(bx+aw/2,by+ah/2,lab,"Bold",11,col,1,anchor="mm")
-    sc.line(x0,ry+4*70,x0+1484,ry+4*70,LINE,1)
-    button_row(sc,40,884,1520,44,[("ОЧИСТИТЬ ВСЮ ИСТОРИЮ",ERROR,False),("ЭКСПОРТ ИСТОРИИ (XLSX)",CYAN,False),("ОБНОВИТЬ",FG,False),("СРАВНИТЬ (0/2)",DIM,False)],size=14,tracking=2)
-    sc.save(os.path.join(OUT,"mockup_history.png"))
+    d=WF(); d.header(); d.tabs("ИСТОРИЯ")
+    x=40; w=1520; y=240
+    d.label(x,y,"ДИНАМИКА УЯЗВИМОСТЕЙ"); y+=34
+    ch=230
+    d.box(x,y,w,ch, fill=PANEL, outline=LINE, width=2, r=8)
+    ax,ay=x+56,y+24; aw,ah=w-120,ch-64
+    d.d.line((ax,ay,ax,ay+ah), fill=LINED, width=2)
+    d.d.line((ax,ay+ah,ax+aw,ay+ah), fill=LINED, width=2)
+    for i in range(1,4):
+        yy=ay+ah*i//4
+        d.d.line((ax,yy,ax+aw,yy), fill=LINE, width=1)
+    import math
+    series=[("#4A4A4A",0,[]),("#7A7A7A",14,[12,6]),("#A8A8A8",30,[4,6]),("#C8C8C8",46,[2,8])]
+    for col,off,dash in series:
+        pts=[]
+        for i in range(13):
+            px=ax+10+i*(aw-20)//12
+            py=ay+ah-18-off-int(38*math.sin(i/2.1+off))- (i%3)*7
+            pts.append((px,py))
+        for i in range(len(pts)-1):
+            if dash:
+                x1,y1=pts[i]; x2,y2=pts[i+1]
+                seg=math.hypot(x2-x1,y2-y1); n=max(1,int(seg//(dash[0]+dash[1])))
+                for k in range(n+1):
+                    t1=min(1.0,(k*(dash[0]+dash[1]))/seg); t2=min(1.0,(k*(dash[0]+dash[1])+dash[0])/seg)
+                    d.d.line((x1+(x2-x1)*t1,y1+(y2-y1)*t1,x1+(x2-x1)*t2,y1+(y2-y1)*t2), fill=col, width=3)
+            else:
+                d.d.line((pts[i],pts[i+1]), fill=col, width=3)
+    lx=x+w-330
+    for lab,col in [("CRIT","#4A4A4A"),("HIGH","#7A7A7A"),("MED","#A8A8A8"),("LOW","#C8C8C8")]:
+        d.d.line((lx,y+18,lx+34,y+18), fill=col, width=4)
+        d.t(lx+42,y+18,lab,16,SUB,bold=True,anchor="lm"); lx+=74
+    y+=ch+26
+    d.label(x,y,"ИСТОРИЯ СКАНИРОВАНИЙ"); y+=34
+    cols=[("",44),("ID",64),("ДАТА (МСК)",190),("ЦЕЛЬ",330),("CRIT",70),("HIGH",70),("MED",70),("LOW",70),("ДЕЙСТВИЯ",330)]
+    th=44+3*76
+    d.box(x,y,w,th, fill=WHITE, outline=LINE, width=2, r=8)
+    d.d.rounded_rectangle((x,y,x+w,y+44), radius=8, fill=HEAD)
+    d.d.rectangle((x,y+22,x+w,y+44), fill=HEAD)
+    cx=x+16
+    for lab,cw in cols:
+        if lab: d.t(cx,y+22,lab,17,SUB,bold=True,anchor="lm")
+        cx+=cw
+    rows=[(True,"14","02.12.2026 12:04","http://127.0.0.1:8000","2","5","8","4"),
+          (False,"13","02.12.2026 10:15","http://127.0.0.1:8000","0","1","3","2"),
+          (False,"12","01.12.2026 18:30","http://api.test.local","1","4","5","3")]
+    ry=y+44
+    for row in rows:
+        cx=x+16
+        d.chk(cx+4,ry+26,row[0]); cx+=cols[0][1]
+        for i in range(1,8):
+            d.t(cx,ry+38,row[i],18,SUB,mono=(i in (1,2,4,5,6,7)),anchor="lm"); cx+=cols[i][1]
+        bx,by=cx,ry+10
+        for k,s in enumerate(["ОТЧЁТ","ДИАГРАММА","ZIP","УДАЛИТЬ"]):
+            bw=150 if s=="ДИАГРАММА" else 100
+            d.box(bx,by,bw,26, fill=WHITE, outline=LINED if s=="УДАЛИТЬ" else LINE, width=2, r=4)
+            d.t(bx+bw//2,by+13,s,14,SUB,bold=True,anchor="mm")
+            if k%2==0: bx+=bw+8
+            else: bx-= (150+8) if s=="УДАЛИТЬ" else (bw+8); by+=30
+            if k==0: bx=cx+108
+            if k==2: bx=cx
+        ry+=76
+        if ry<y+th: d.d.line((x+12,ry,x+w-12,ry), fill=LINE, width=1)
+    y+=th+24
+    bx=x
+    for s,pr in [("ОЧИСТИТЬ ВСЮ ИСТОРИЮ",False),("ЭКСПОРТ ИСТОРИИ (XLSX)",False),("ОБНОВИТЬ",True),("СРАВНИТЬ (0/2)",False)]:
+        bw=d.btn(bx,y,s,h=46,size=18,primary=pr); bx+=bw+16
+    d.save("mockup_history.png")
+
 def vulns():
-    sc=Screen(1600,1000); header(sc,active_btn="СПРАВОЧНИК УЯЗВИМОСТЕЙ")
-    sc.button(40,112,230,40,"< НАЗАД К СКАНЕРУ",CYAN,size=13,tracking=2)
-    sc.text(300,132,"СПРАВОЧНИК УЯЗВИМОСТЕЙ","Bold",22,FG,tracking=3,anchor="lm",glow=8)
-    sc.rect(40,172,1520,48,fill=BLACK,outline=CYAN,lw=2); sc.text(58,196,">","Bold",18,CYAN,anchor="lm",glow=5)
-    sc.text(84,196,"ПОИСК: название, CWE, OWASP…  (йцукен <-> qwerty)","Medium",15,DIM,anchor="lm")
-    cards=[("SQL Injection","SQL-инъекция","CRITICAL",CRIT,"CWE-89","OWASP API1:2023",True),
-           ("Broken Object Level Authorization","IDOR / BOLA — доступ к чужим объектам","CRITICAL",CRIT,"CWE-639","OWASP API1:2023",True),
-           ("Sensitive Data Exposure","Утечка чувствительных данных","HIGH",HIGH,"CWE-200","OWASP API3:2023",True),
-           ("Reflected Cross-Site Scripting","Отражённый XSS","MEDIUM",MED,"CWE-79","OWASP API8:2023",True),
-           ("Open CORS Policy","Открытая политика CORS","MEDIUM",MED,"CWE-942","OWASP API8:2023",False),
-           ("Missing Rate Limiting","Отсутствие ограничения запросов","LOW",LOW,"CWE-770","OWASP API4:2023",False)]
-    cw=(1520-20)/2; ch=222
-    for i,(en,ru,lv,col,cwe,owasp,quick) in enumerate(cards):
-        x=40+(i%2)*(cw+20); y=240+(i//2)*(ch+18)
-        sc.rect(x,y,cw,ch,fill=(6,18,6),outline=col,lw=2); sc.rect(x,y,5,ch,fill=col)
-        bf=F("Bold",12); bw=tw(lv,bf,2)/S+24
-        sc.rect(x+cw-bw-16,y+16,bw,26,fill=col); sc.text(x+cw-bw/2-16,y+29,lv,"Bold",12,BG,2,anchor="mm")
-        sc.text(x+22,y+22,en,"Bold",19,col,glow=7,maxw=cw-bw-50); sc.text(x+22,y+58,ru,"Medium",15,FG,glow=3,maxw=cw-44)
-        sc.line(x+22,y+92,x+cw-22,y+92,LINE,1)
-        sc.text(x+22,y+108,"Что это: простыми словами о риске и способе эксплуатации.","Medium",12,DIM,maxw=cw-44)
-        sc.text(x+22,y+130,"Как закрыть: рекомендация по устранению уязвимости.","Medium",12,DIM,maxw=cw-44)
-        cx=x+22; cy=y+166
-        for chip,ccol in [(cwe,CYAN),(owasp,CYAN)]:
-            cf=F("Bold",12); cw2=tw(chip,cf,1)/S+20
-            sc.rect(cx,cy,cw2,26,fill=(4,10,14),outline=ccol,lw=1); sc.text(cx+cw2/2,cy+13,chip,"Bold",12,ccol,1,anchor="mm"); cx+=cw2+10
-        if quick:
-            chip="» БЫСТРЫЙ РЕЖИМ"; cf=F("Bold",11); cw2=tw(chip,cf,1)/S+18
-            sc.rect(cx,cy,cw2,26,fill=(20,16,0),outline=MED,lw=1); sc.text(cx+cw2/2,cy+13,chip,"Bold",11,MED,1,anchor="mm")
-    sc.save(os.path.join(OUT,"mockup_vulns.png"))
+    d=WF(); d.header()
+    d.t(40,158,"СПРАВОЧНИК УЯЗВИМОСТЕЙ",28,INK,bold=True)
+    d.d.line((40,200,1560,200), fill=LINE, width=2)
+    y=224
+    d.box(40,y,1520,52, fill=WHITE, outline=LINED, width=2, r=8)
+    d.d.ellipse((60,y+14,84,y+38), outline=MUT, width=3)
+    d.d.line((82,y+36,94,y+48), fill=MUT, width=3)
+    d.t(108,y+26,"Поиск по названию, CWE или описанию...",20,MUT,anchor="lm")
+    y+=84
+    cards=[("SQL Injection","SQL-инъекция","CRITICAL","CWE-89 · OWASP A03:2021"),
+           ("Broken Object Level Authorization","IDOR / BOLA","CRITICAL","CWE-639 · OWASP API1:2023"),
+           ("Cross-Site Scripting (XSS)","Межсайтовый скриптинг","MEDIUM","CWE-79 · OWASP A07:2021"),
+           ("Security Misconfiguration","Небезопасная конфигурация","MEDIUM","CWE-16 · OWASP A05:2021"),
+           ("Sensitive Data Exposure","Утечка данных","HIGH","CWE-200 · OWASP A02:2021"),
+           ("Rate Limiting","Ограничение запросов","LOW","CWE-770 · OWASP API4:2023")]
+    cw,chh=740,150
+    for i,(en,ru,lv,tags) in enumerate(cards):
+        cx=40+(i%2)*(cw+40); cy=y+(i//2)*(chh+24)
+        d.box(cx,cy,cw,chh, fill=PANEL, outline=LINE, width=2, r=10)
+        d.t(cx+20,cy+16,en,22,INK,bold=True)
+        d.t(cx+20,cy+50,ru,19,SUB)
+        bw=d.tw(lv,15,bold=True)+24
+        d.box(cx+cw-bw-18,cy+16,bw,28, fill=BLOCK, outline=LINED, width=1, r=4)
+        d.t(cx+cw-bw//2-18,cy+30,lv,15,INK,bold=True,anchor="mm")
+        d.bar(cx+20,cy+86,420,12); d.bar(cx+20,cy+106,340,12)
+        d.t(cx+20,cy+128,tags,16,MUT,mono=True)
+    d.save("mockup_vulns.png")
+
 def report():
-    sc=Screen(1600,1000,bg=(232,234,237))
-    INK=(26,26,26); SUB=(102,102,102); MUT=(120,120,120); BD=(200,202,205)
-    sc.rect(254,46,1100,918,fill=(210,212,215)); sc.rect(250,40,1100,918,fill=WHITE,outline=(225,227,230),lw=1)
-    px=300; pw=1000
-    sc.text(px,86,"Отчёт об аудите безопасности API","Bold",22,(17,17,17))
-    sc.text(px,120,"DEVSECOPS SECURITY ASSESSMENT","SemiBold",12,SUB,tracking=2)
-    sc.text(px+pw,86,"Документ № 20261201-01","Medium",12,(85,85,85),anchor="ra")
-    sc.text(px+pw,108,"Дата формирования (МСК): 01.12.2026, 14:32:07","Medium",12,(85,85,85),anchor="ra")
-    sc.line(px,146,px+pw,146,INK,2)
-    meta=[("Целевой ресурс","http://127.0.0.1:8000"),("Режим сканирования","Полный (34 проверки)"),("Дата и время (МСК)","01.12.2026, 14:31:02 (UTC+3)"),("Покрытие","эндпоинтов 24, поверхностей 27, запросов 714 / бюджет 3000")]
-    my=166; rh=34; lw_=240
+    d=WF(bg="#F0F0F0")
+    px,py,pw,ph=225,50,1150,900
+    d.d.rectangle((px+6,py+6,px+pw+6,py+ph+6), fill="#DDDDDD")
+    d.d.rectangle((px,py,px+pw,py+ph), fill=WHITE, outline=LINE, width=2)
+    d.t(px+pw//2,py+44,"ОТЧЁТ ОБ АУДИТЕ БЕЗОПАСНОСТИ API",26,INK,bold=True,anchor="mm")
+    d.t(px+pw//2,py+76,"Сканер REST API · DevSecOps",17,MUT,anchor="mm")
+    mx,my=px+50,py+110; mw=pw-100
+    d.box(mx,my,mw,96, fill=WHITE, outline=LINED, width=2, r=0)
+    d.d.line((mx,my+48,mx+mw,my+48), fill=LINED, width=1)
+    d.d.line((mx+mw//2,my,mx+mw//2,my+96), fill=LINED, width=1)
+    meta=[("Цель:","http://127.0.0.1:8000"),("Режим:","Полный (34 проверки)"),
+          ("Дата (МСК):","02.12.2026 12:04"),("Покрытие:","24 эндпоинта · 27 поверхностей")]
     for i,(k,v) in enumerate(meta):
-        yy=my+i*rh; sc.rect(px,yy,pw,rh,outline=BD,lw=1); sc.rect(px,yy,lw_,rh,fill=(245,246,248),outline=BD,lw=1)
-        sc.text(px+12,yy+rh/2,k,"SemiBold",12,INK,anchor="lm"); sc.text(px+lw_+12,yy+rh/2,v,"Medium",12,(40,40,40),anchor="lm")
-    sy=my+4*rh+24; sc.text(px,sy,"Сводка результатов","Bold",15,INK)
-    boxes=[("Оценка","0",CRIT),("Критично","7",CRIT),("Высоко","8",HIGH),("Средне","17",(200,140,0)),("Низко","7",(0,150,60))]
-    bw=(pw-4*14)/5; by=sy+28
-    for i,(lab,val,col) in enumerate(boxes):
-        x=px+i*(bw+14); sc.rect(x,by,bw,86,fill=(250,251,252),outline=BD,lw=1); sc.rect(x,by,bw,4,fill=col)
-        sc.text(x+bw/2,by+30,val,"Bold",30,col,anchor="ma"); sc.text(x+bw/2,by+66,lab,"SemiBold",12,SUB,anchor="ma")
-    fy=by+86+26; sc.text(px,fy,"Найденные уязвимости","Bold",15,INK)
-    cols=[("Уровень",110),("Тип",210),("Эндпоинт",210),("Описание",250),("Рекомендация",220)]
-    ty=fy+26; cx=px; xs=[]
-    for _,w in cols: xs.append(cx); cx+=w
-    sc.rect(px,ty,pw,30,fill=(240,241,243),outline=BD,lw=1)
-    for (lab,w),xx in zip(cols,xs): sc.text(xx+8,ty+15,lab,"Bold",11,INK,anchor="lm")
-    findings=[("CRITICAL",CRIT,"SQL Injection","GET /api/users/{id}","Инъекция в параметр id","Параметризовать запросы"),
-              ("CRITICAL",CRIT,"IDOR / BOLA","GET /api/orders/{id}","Доступ к чужому заказу","Проверять владельца объекта"),
-              ("HIGH",HIGH,"Data Exposure","GET /api/debug","Утечка стека и конфигов","Отключить debug-эндпоинт"),
-              ("MEDIUM",(200,140,0),"Reflected XSS","GET /api/search","XSS в параметре q","Экранировать вывод, CSP"),
-              ("LOW",(0,150,60),"No Rate Limit","POST /login","Нет лимита попыток","Ввести rate-limit / 429")]
-    ry=ty+30; rh2=52
-    for r,(lv,col,typ,ep,desc,rec) in enumerate(findings):
-        yy=ry+r*rh2; sc.rect(px,yy,pw,rh2,outline=BD,lw=1)
-        for xx,(_,w) in zip(xs,cols): sc.line(xx,yy,xx,yy+rh2,BD,1)
-        bf=F("Bold",10); bw2=tw(lv,bf,1)/S+14
-        sc.rect(xs[0]+8,yy+rh2/2-11,bw2,22,fill=col); sc.text(xs[0]+8+bw2/2,yy+rh2/2,lv,"Bold",10,WHITE,1,anchor="mm")
-        sc.text(xs[1]+8,yy+rh2/2,typ,"SemiBold",11,INK,anchor="lm",maxw=200); sc.text(xs[2]+8,yy+rh2/2,ep,"Medium",10,(60,60,60),anchor="lm",maxw=200)
-        sc.text(xs[3]+8,yy+rh2/2,desc,"Medium",10,(60,60,60),anchor="lm",maxw=240); sc.text(xs[4]+8,yy+rh2/2,rec,"Medium",10,(60,60,60),anchor="lm",maxw=210)
-    sc.text(px,ry+5*rh2+22,"Сформировано DevSecOps DAST-сканером REST API · 01.12.2026 14:32 МСК · документ № 20261201-01 · стр. 1/1","Medium",10,MUT)
-    sc.save(os.path.join(OUT,"mockup_report.png"),scanlines=False,vignette=False)
-if __name__=="__main__":
+        cx=mx+(i%2)*(mw//2)+14; cy=my+(i//2)*48+24
+        d.t(cx,cy,k,17,SUB,bold=True,anchor="lm"); d.t(cx+110,cy,v,17,INK,mono=True,anchor="lm")
+    sy=my+126
+    d.t(mx,sy,"Сводка",20,INK,bold=True); sy+=32
+    summ=[("Оценка","0/100"),("Критично","2"),("Высоко","5"),("Средне","8"),("Низко","4")]
+    sw=(mw-4*14)//5; sx=mx
+    for lab,val in summ:
+        d.box(sx,sy,sw,78, fill=PANEL, outline=LINE, width=2, r=6)
+        d.t(sx+sw//2,sy+22,lab,16,SUB,bold=True,anchor="mm")
+        d.t(sx+sw//2,sy+52,val,24,INK,bold=True,mono=True,anchor="mm"); sx+=sw+14
+    ty=sy+110
+    d.t(mx,ty,"Найденные уязвимости",20,INK,bold=True); ty+=32
+    cols=[("Уровень",130),("Тип",210),("Эндпоинт",240),("Описание",250),("Рекомендация",220)]
+    d.box(mx,ty,mw,40, fill=HEAD, outline=LINED, width=2, r=0)
+    cx=mx
+    for lab,cw in cols:
+        d.t(cx+10,ty+20,lab,16,INK,bold=True,anchor="lm"); cx+=cw
+    rows=[("CRITICAL","IDOR (BOLA)","/api/orders/{id}","Доступ к чужим заказам","Проверять владельца объекта"),
+          ("CRITICAL","SQL Injection","/api/users/{id}","Инъекция в параметр id","Параметризованные запросы"),
+          ("HIGH","Data Exposure","/api/config","Секреты в ответе API","Редактировать секреты"),
+          ("MEDIUM","Missing X-Frame","/*","Нет защиты от clickjacking","X-Frame-Options: DENY")]
+    ry=ty+40
+    for row in rows:
+        cx=mx
+        for i,val in enumerate(row):
+            d.d.rectangle((cx,ry,cx+cols[i][1],ry+52), outline=LINE, width=1)
+            d.t(cx+10,ry+26,val,15,INK if i==0 else SUB,bold=(i==0),mono=(i==2),anchor="lm")
+            cx+=cols[i][1]
+        ry+=52
+    d.t(mx,ry+24,"Сформировано автоматически · сканер безопасности REST API · время указано в МСК (UTC+3)",14,MUT)
+    d.t(px+pw-50,py+ph-30,"Стр. 1",14,MUT,anchor="rm")
+    d.save("mockup_report.png")
+
+if __name__ == "__main__":
+    print("Каркасные макеты (серо-белые):")
     login(); scanner(); history(); vulns(); report()

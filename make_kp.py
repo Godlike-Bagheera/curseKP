@@ -536,7 +536,7 @@ def content():
 
 # ================= ВЕРНЫЙ ДВИЖОК: оформление 1-в-1 из примера =================
 # Высоты/ёмкости под фактические размеры примера (таблицы и код — 14/11 пт)
-H_CODE = 4.55; CPL_CODE = 76; H_TROW = 5.75
+H_CODE = 4.6; CPL_CODE = 70; H_TROW = 5.75
 
 def fix_image(path):
     path = Path(path)
@@ -799,39 +799,47 @@ def extract_protos(doc):
     P["TOC2"] = (_ppr(jc="left", ind=_el("w:ind", left=561, right=249), tabs=copy.deepcopy(tabs)), _rpr())
     P["TCELL"] = (_ppr(jc="left", ind=_el("w:ind", left=0, right=0)), _rpr())
     P["TCELLH"] = (_ppr(jc="left", ind=_el("w:ind", left=0, right=0)), _rpr(bold=True))
-    # --- нормализация оформления: профессиональный вид ---
-    def _shd(ppr, fill):
-        s=OxmlElement("w:shd"); s.set(qn("w:val"),"clear"); s.set(qn("w:color"),"auto"); s.set(qn("w:fill"),fill)
-        ppr.append(s); return ppr
-    cp=_ppr(jc="left", ind=_el("w:ind", left=284, right=249), spacing=_el("w:spacing", line=240, lineRule="auto", before=0, after=0))
-    _shd(cp,"F2F2F2")
-    P["CODE"]=(cp, _rpr(sz=22, font="Courier New"))
-    lp=_ppr(jc="both", ind=_el("w:ind", left=1069, right=249, hanging=360), spacing=_el("w:spacing", line=360, lineRule="auto", before=40, after=40))
-    P["BULLET"]=(copy.deepcopy(lp), _rpr(sz=28))
-    P["NUM"]=(copy.deepcopy(lp), _rpr(sz=28))
-    P["FCAP"]=(_ppr(jc="center", ind=_el("w:ind", left=0, right=0), spacing=_el("w:spacing", before=60, after=120, line=240, lineRule="auto")), _rpr(sz=28))
-    P["IMG"]=(_ppr(jc="center", ind=_el("w:ind", left=0, right=0), spacing=_el("w:spacing", before=120, after=0)), None)
-    P["TCAP"]=(_ppr(jc="both", ind=_el("w:ind", left=161, right=249), spacing=_el("w:spacing", before=120, after=60)), _rpr(sz=28))
-    P["LCAP"]=(_ppr(jc="both", ind=_el("w:ind", left=161, right=249), spacing=_el("w:spacing", before=120, after=60)), _rpr(sz=28))
-    h1p,h1r=P["H1"]
-    if h1p is None: h1p=_ppr(jc="center")
-    sp=h1p.find(qn("w:spacing"))
-    if sp is None: sp=_el("w:spacing"); h1p.append(sp)
-    sp.set(qn("w:before"),"120"); sp.set(qn("w:after"),"120")
-    P["H1"]=(h1p, h1r if h1r is not None else _rpr(bold=True))
-    h2p,h2r=P["H2"]
-    sp=h2p.find(qn("w:spacing"))
-    if sp is None: sp=_el("w:spacing"); h2p.append(sp)
-    sp.set(qn("w:before"),"161"); sp.set(qn("w:after"),"80")
-    P["H2"]=(h2p,h2r)
-    for nm in ("BODY","BODYcont"):
-        bp,br=P[nm]
-        if br is None: br=_rpr(sz=28)
-        rf=br.find(qn("w:rFonts"))
-        if rf is None: rf=OxmlElement("w:rFonts"); br.insert(0,rf)
-        for a in ("ascii","hAnsi","cs"): rf.set(qn("w:"+a),"Times New Roman")
-        if br.find(qn("w:sz")) is None: br.append(_el("w:sz",val=28))
-        P[nm]=(bp,br)
+    # --- НОРМАЛИЗАЦИЯ: единые профессиональные стили (TNR 14/1,5; таблицы 12пт; код Courier 11пт) ---
+    TNR = "Times New Roman"
+    def _R(sz=28, bold=False, font=TNR):
+        r = OxmlElement("w:rPr")
+        rf = OxmlElement("w:rFonts")
+        for a in ("ascii", "hAnsi", "eastAsia", "cs"): rf.set(qn("w:" + a), font)
+        r.append(rf)
+        if bold:
+            r.append(OxmlElement("w:b")); r.append(OxmlElement("w:bCs"))
+        r.append(_el("w:sz", val=sz)); r.append(_el("w:szCs", val=sz))
+        return r
+    def _PP(jc="both", left=161, right=249, first=0, hanging=None, line=240, before=0, after=0, keep=False, tabs=None, shd=None):
+        p = OxmlElement("w:pPr")
+        p.append(_el("w:pStyle", val="TableParagraph"))
+        if keep: p.append(OxmlElement("w:keepNext"))
+        p.append(_el("w:spacing", before=before, after=after, line=line, lineRule="auto"))
+        ind = _el("w:ind", left=left, right=right)
+        if hanging is not None: ind.set(qn("w:hanging"), str(hanging))
+        else: ind.set(qn("w:firstLine"), str(first))
+        p.append(ind)
+        if tabs is not None: p.append(tabs)
+        if shd: p.append(_el("w:shd", val="clear", color="auto", fill=shd))
+        p.append(_el("w:jc", val=jc))
+        return p
+    _tabs = OxmlElement("w:tabs"); _tabs.append(_el("w:tab", val="right", leader="dot", pos=9900))
+    P["BODY"]     = (_PP(first=709, line=360), _R())
+    P["BODYcont"] = (_PP(first=0, line=360), _R())
+    P["H1"]       = (_PP(jc="center", left=0, right=82, before=0, after=170, keep=True), _R(bold=True))
+    P["H2"]       = (_PP(jc="left", first=709, before=170, after=85, keep=True), _R(bold=True))
+    P["BULLET"]   = (_PP(left=1069, hanging=360, line=360), _R())
+    P["NUM"]      = (_PP(left=1069, hanging=360, line=360), _R())
+    P["SRC"]      = (_PP(first=0), _R())
+    P["CODE"]     = (_PP(jc="left", left=284, right=249, shd="F2F2F2"), _R(sz=22, font="Courier New"))
+    P["LCAP"]     = (_PP(jc="left", first=0, before=85, after=57, keep=True), _R())
+    P["TCAP"]     = (_PP(jc="left", first=0, before=85, after=57, keep=True), _R())
+    P["FCAP"]     = (_PP(jc="center", left=0, right=0, before=57, after=142), _R())
+    P["IMG"]      = (_PP(jc="center", left=0, right=0, before=113, keep=True), None)
+    P["TOC"]      = (_PP(jc="left", first=0, tabs=copy.deepcopy(_tabs)), _R())
+    P["TOC2"]     = (_PP(jc="left", left=561, first=0, tabs=copy.deepcopy(_tabs)), _R())
+    P["TCELL"]    = (_PP(jc="left", left=0, right=0), _R(sz=24))
+    P["TCELLH"]   = (_PP(jc="center", left=0, right=0), _R(sz=24, bold=True))
     return P
 
 def make_par(cell, name, text, P):
@@ -941,7 +949,16 @@ def gost_stamp(tbl, nstamp):
         for c in row.cells:
             if id(c._tc) in seen: continue
             seen.add(id(c._tc))
+            if len(c.text) > 400 or len(c.paragraphs) > 15: continue  # контентная ячейка
             for par in c.paragraphs:
+                pPr = par._p.get_or_add_pPr()
+                mrPr = pPr.find(qn("w:rPr"))
+                if mrPr is None:
+                    mrPr = OxmlElement("w:rPr"); pPr.append(mrPr)
+                rf = mrPr.find(qn("w:rFonts"))
+                if rf is None:
+                    rf = OxmlElement("w:rFonts"); mrPr.insert(0, rf)
+                for a in ("ascii", "hAnsi", "eastAsia", "cs"): rf.set(qn("w:" + a), GOST_FONT)
                 for r in par.runs: _gost_run(r)
 
 def rewrite_stamp(tbl, forma2, page_no, total):
