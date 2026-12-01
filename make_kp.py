@@ -799,6 +799,39 @@ def extract_protos(doc):
     P["TOC2"] = (_ppr(jc="left", ind=_el("w:ind", left=561, right=249), tabs=copy.deepcopy(tabs)), _rpr())
     P["TCELL"] = (_ppr(jc="left", ind=_el("w:ind", left=0, right=0)), _rpr())
     P["TCELLH"] = (_ppr(jc="left", ind=_el("w:ind", left=0, right=0)), _rpr(bold=True))
+    # --- нормализация оформления: профессиональный вид ---
+    def _shd(ppr, fill):
+        s=OxmlElement("w:shd"); s.set(qn("w:val"),"clear"); s.set(qn("w:color"),"auto"); s.set(qn("w:fill"),fill)
+        ppr.append(s); return ppr
+    cp=_ppr(jc="left", ind=_el("w:ind", left=284, right=249), spacing=_el("w:spacing", line=240, lineRule="auto", before=0, after=0))
+    _shd(cp,"F2F2F2")
+    P["CODE"]=(cp, _rpr(sz=22, font="Courier New"))
+    lp=_ppr(jc="both", ind=_el("w:ind", left=1069, right=249, hanging=360), spacing=_el("w:spacing", line=360, lineRule="auto", before=40, after=40))
+    P["BULLET"]=(copy.deepcopy(lp), _rpr(sz=28))
+    P["NUM"]=(copy.deepcopy(lp), _rpr(sz=28))
+    P["FCAP"]=(_ppr(jc="center", ind=_el("w:ind", left=0, right=0), spacing=_el("w:spacing", before=60, after=120, line=240, lineRule="auto")), _rpr(sz=28))
+    P["IMG"]=(_ppr(jc="center", ind=_el("w:ind", left=0, right=0), spacing=_el("w:spacing", before=120, after=0)), None)
+    P["TCAP"]=(_ppr(jc="both", ind=_el("w:ind", left=161, right=249), spacing=_el("w:spacing", before=120, after=60)), _rpr(sz=28))
+    P["LCAP"]=(_ppr(jc="both", ind=_el("w:ind", left=161, right=249), spacing=_el("w:spacing", before=120, after=60)), _rpr(sz=28))
+    h1p,h1r=P["H1"]
+    if h1p is None: h1p=_ppr(jc="center")
+    sp=h1p.find(qn("w:spacing"))
+    if sp is None: sp=_el("w:spacing"); h1p.append(sp)
+    sp.set(qn("w:before"),"120"); sp.set(qn("w:after"),"120")
+    P["H1"]=(h1p, h1r if h1r is not None else _rpr(bold=True))
+    h2p,h2r=P["H2"]
+    sp=h2p.find(qn("w:spacing"))
+    if sp is None: sp=_el("w:spacing"); h2p.append(sp)
+    sp.set(qn("w:before"),"161"); sp.set(qn("w:after"),"80")
+    P["H2"]=(h2p,h2r)
+    for nm in ("BODY","BODYcont"):
+        bp,br=P[nm]
+        if br is None: br=_rpr(sz=28)
+        rf=br.find(qn("w:rFonts"))
+        if rf is None: rf=OxmlElement("w:rFonts"); br.insert(0,rf)
+        for a in ("ascii","hAnsi","cs"): rf.set(qn("w:"+a),"Times New Roman")
+        if br.find(qn("w:sz")) is None: br.append(_el("w:sz",val=28))
+        P[nm]=(bp,br)
     return P
 
 def make_par(cell, name, text, P):
