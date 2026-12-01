@@ -41,11 +41,11 @@ IMAGES = {  # ключ: (файл, ширина см)
     "history":   ("shot_history.png", 14.6),
     "vulns":     ("shot_vulns.png", 15.0),
     "login":     ("shot_login.png", 16.0),
-    "mock_login":   ("mockup_login.png", 12.5),
-    "mock_scanner": ("mockup_scanner.png", 15.5),
-    "mock_history": ("mockup_history.png", 15.5),
-    "mock_vulns":   ("mockup_vulns.png", 15.5),
-    "mock_report":  ("mockup_report.png", 15.5),
+    "mock_login":   ("mockup_login.png", 13.0),
+    "mock_scanner": ("mockup_scanner.png", 15.8),
+    "mock_history": ("mockup_history.png", 15.8),
+    "mock_vulns":   ("mockup_vulns.png", 15.8),
+    "mock_report":  ("mockup_report.png", 15.0),
 }
 # модель вёрстки (консервативная): высоты строк, мм
 H_BODY = 8.6      # TNR 14, интервал 1,5
@@ -64,6 +64,7 @@ def H1(t):  return {"k": "h1", "t": t}
 def H2(t):  return {"k": "h2", "t": t}
 def P(t):   return {"k": "p",  "t": t}
 def B(t):   return {"k": "b",  "t": t}
+def N(t):   return {"k": "n",  "t": t}
 def T(cap, hdr, rows, w=None): return {"k": "tbl", "cap": cap, "hdr": hdr, "rows": rows, "w": w}
 def L(cap, code): return {"k": "code", "cap": cap, "lines": code.strip("\n").split("\n")}
 def F(key, cap):  return {"k": "fig", "key": key, "cap": cap}
@@ -598,7 +599,7 @@ def block_h(bl, ctx):
         return len(lines) * H_ONE + 6
     if k == "h2": return len(wrap_lines(bl["t"], 62)) * H_ONE + 5
     if k == "p":  return len(wrap_lines(bl["t"], CPL_BODY)) * H_BODY
-    if k in ("b", "src"): return len(wrap_lines(bl["t"], CPL_BODY - 4)) * H_ONE + 1.2
+    if k in ("b", "n", "src"): return len(wrap_lines(bl["t"], CPL_BODY - 6)) * H_BODY + 1.2
     if k == "code": return (6.5 if bl.get("cap") else 0) + len(bl["lines"]) * H_CODE + 2
     if k == "tbl": return 7.5 + sum(table_rows_h(bl)) + 2
     if k == "fig":
@@ -653,7 +654,7 @@ def paginate(blocks, ctx):
                     iw, ih = img_px(p); bl = dict(bl); bl["w_override"] = max(6.0, (budget() - 16) / 10 * iw / ih); h = block_h(bl, ctx)
             if fill + h > budget() and fill > 0: flush()
             place(bl, h); i += 1; continue
-        if k in ("b", "src", "toc"):
+        if k in ("b", "n", "src", "toc"):
             if fill + h > budget() and fill > 0: flush()
             place(bl, h); i += 1; continue
         if k == "p":
@@ -819,12 +820,16 @@ def wrap_code(ln, cpl=CPL_CODE):
 
 def render_block(cell, bl, ctx):
     P = ctx["P"]; k = bl["k"]
+    if k != "n": ctx["nc"] = 0
     if k == "h1":
         lines = bl["t"] if isinstance(bl["t"], list) else [bl["t"]]
         for t in lines: make_par(cell, "H1", t, P)
     elif k == "h2": make_par(cell, "H2", bl["t"], P)
     elif k == "p": make_par(cell, "BODYcont" if bl.get("cont") else "BODY", bl["t"], P)
     elif k == "b": make_par(cell, "BULLET", "– " + bl["t"], P)
+    elif k == "n":
+        ctx["nc"] = ctx.get("nc", 0) + 1
+        make_par(cell, "NUM", f"{ctx['nc']}) " + bl["t"], P)
     elif k == "src": make_par(cell, "SRC", bl["t"], P)
     elif k == "code":
         if bl.get("cap"): make_par(cell, "LCAP", f"Листинг {bl['num']} — {bl['cap']}", P)
