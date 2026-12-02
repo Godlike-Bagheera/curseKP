@@ -20,6 +20,8 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.oxml.ns import qn
 from docx.oxml import OxmlElement
+from docx.section import Section
+from docx.table import Table
 
 # ----------------------------- НАСТРОЙКИ -----------------------------------
 DOC_CODE   = "КП.09.02.07.243.17"
@@ -848,7 +850,7 @@ def extract_protos(doc):
     P["BULLET"]   = (_PP(left=1069, hanging=360, line=360), _R())
     P["NUM"]      = (_PP(left=1069, hanging=360, line=360), _R())
     P["SRC"]      = (_PP(first=0), _R())
-    P["CODE"]     = (_PP(jc="left", left=284, right=249, shd="F2F2F2"), _R(sz=22, font="Courier New"))
+    P["CODE"]     = (_PP(jc="left", left=284, right=249), _R(sz=22, font="Courier New"))
     P["LCAP"]     = (_PP(jc="left", left=0, first=0, before=85, after=57, keep=True), _R())
     P["TCAP"]     = (_PP(jc="left", left=0, first=0, before=85, after=57, keep=True), _R())
     P["FCAP"]     = (_PP(jc="center", left=0, right=0, before=57, after=142), _R())
@@ -980,7 +982,53 @@ def gost_stamp(tbl, nstamp):
                 for a in ("ascii", "hAnsi", "eastAsia", "cs"): rf.set(qn("w:" + a), GOST_FONT)
                 for r in par.runs: _gost_run(r)
 
-def rewrite_stamp(tbl, forma2, page_no, total):
+def _page_field_run():
+    r = OxmlElement("w:r")
+    b = _el("w:fldChar", fldCharType="begin")
+    i = _el("w:instrText"); i.set(qn("xml:space"), "preserve"); i.text = " PAGE "
+    sep = _el("w:fldChar", fldCharType="separate")
+    t = _el("w:t"); t.text = "2"
+    e = _el("w:fldChar", fldCharType="end")
+    for x in (b, i, sep, t, e): r.append(x)
+    return r
+
+def set_cell_field(cell):
+    for p in list(cell.paragraphs): p._p.getparent().remove(p._p)
+    par = cell.add_paragraph(); par._p.insert(0, _ppr(jc="center", ind=_el("w:ind", left=0, right=0)))
+    par._p.append(_page_field_run())
+
+class BodySink:
+    # адаптер: контент рендерится прямо в тело (рамка теперь в колонтитуле)
+    def __init__(self, doc): self._doc = doc
+    def add_paragraph(self, text="", style=None): return self._doc.add_paragraph(text, style)
+    def add_table(self, rows, cols):
+        t = self._doc.add_table(rows, cols)
+        self._doc.add_paragraph()
+        return t
+
+def float_frame(frame, x_tw, y_tw):
+    tblPr = frame.find(qn("w:tblPr"))
+    tp = _el("w:tblpPr", vertAnchor="page", horzAnchor="page",
+             tblpX=str(x_tw), tblpY=str(y_tw),
+             leftFromText="0", rightFromText="0", topFromText="0", bottomFromText="0")
+    tblPr.insert(0, tp)
+
+def configure_sect(sectPr, is_first, idx, top_tw):
+    t = sectPr.find(qn("w:type"))
+    if t is None: t = _el("w:type"); sectPr.insert(0, t)
+    t.set(qn("w:val"), "nextPage")
+    mar = sectPr.find(qn("w:pgMar"))
+    if is_first: left, right, bottom = 1303, 337, 2734
+    else:        left, right, bottom = 1273, 366, 1296
+    if top_tw == 240 and not is_first: bottom = 1236
+    mar.set(qn("w:top"), str(top_tw)); mar.set(qn("w:left"), str(left))
+    mar.set(qn("w:right"), str(right)); mar.set(qn("w:bottom"), str(bottom))
+    if idx == 0:
+        pn = sectPr.find(qn("w:pgNumType"))
+        if pn is None: pn = _el("w:pgNumType"); sectPr.append(pn)
+        pn.set(qn("w:start"), str(START_SHEET))
+
+def rewrite_stamp(tbl, forma2, page_no, total, field=False):
     rows = tbl.rows
     if forma2:
         set_cell_text(rows[1].cells[5], DOC_CODE)
@@ -988,12 +1036,12 @@ def rewrite_stamp(tbl, forma2, page_no, total):
         if rows[5].cells[0].text.strip() == "Проверил":  set_cell_text(rows[5].cells[2], SUPERVISOR)
         set_cell_text(rows[4].cells[5], TITLE_LINES)
         set_cell_text(rows[6].cells[6], COLLEGE)
-        if rows[4].cells[9].text.strip() == "Лист":   set_cell_text(rows[5].cells[9], str(START_SHEET))
+        if rows[4].cells[9].text.strip() == "Лист":   (set_cell_field(rows[5].cells[9]) if field else set_cell_text(rows[5].cells[9], str(START_SHEET)))
         if rows[4].cells[10].text.strip() == "Листов": set_cell_text(rows[5].cells[10], str(total))
         gost_stamp(tbl, 1)
     else:
         set_cell_text(rows[1].cells[5], DOC_CODE)
-        set_cell_text(rows[2].cells[6], str(page_no))
+        (set_cell_field(rows[2].cells[6]) if field else set_cell_text(rows[2].cells[6], str(page_no)))
         gost_stamp(tbl, 1)
 
 # --------------------------- СБОРКА ------------------------------------------
@@ -1056,17 +1104,40 @@ def build(example: Path, out: Path, debug=False):
         toc_bl["entries"] = [(t, lvl, heads[t]) for t, lvl in entries]; pages, heads = paginate(blocks, ctx)
     total = START_SHEET + len(pages) - 1
     print(f"Листов: {len(pages)} (листы {START_SHEET}–{total}), всего с титулом: {total}")
+    sink = BodySink(doc)
     for idx, pg in enumerate(pages):
-        tbl_el = copy.deepcopy(forma2 if idx == 0 else forma2a)
-        body.insert(len(body) - 1, tbl_el)
-        tbl = doc.tables[-1]; cell = tbl.rows[0].cells[0]
-        for p in list(cell.paragraphs): p._p.getparent().remove(p._p)
-        for t in list(cell.tables): t._tbl.getparent().remove(t._tbl)
-        make_par(cell, "BODYcont", "", ctx["P"])   # верхний воздух на каждом листе
-        for bl in pg: render_block(cell, bl, ctx)
-        par = cell.add_paragraph(); par._p.insert(0, _ppr(ind=_el("w:ind", left=0, right=0))); par.add_run("")._r.insert(0, _rpr(sz=2))
-        rewrite_stamp(tbl, idx == 0, START_SHEET + idx, total)
-        if idx < len(pages) - 1: body.insert(len(body) - 1, copy.deepcopy(sect_first if idx == 0 else sect_next))
+        is_first = (idx == 0)
+        if idx < len(pages) - 1:
+            sec_p = copy.deepcopy(sect_first if is_first else sect_next)
+            sectPr = sec_p.find(qn("w:pPr")).find(qn("w:sectPr"))
+            top_tw = 180
+        else:
+            sec_p = None; sectPr = final_sect; top_tw = 240
+        configure_sect(sectPr, is_first, idx, top_tw)
+        sec = Section(sectPr, doc.part)
+        hdr = sec.header; hdr.is_linked_to_previous = False
+        hp = hdr._element
+        for p in list(hp.findall(qn("w:p"))): hp.remove(p)
+        hp.append(tiny_para())
+        frame = copy.deepcopy(forma2 if is_first else forma2a)
+        float_frame(frame, 992 + (203 if is_first else 173), top_tw)
+        hp.append(frame)
+        hp.append(tiny_para())
+        ftbl = Table(frame, hdr)
+        fcell = ftbl.rows[0].cells[0]
+        for p in list(fcell.paragraphs): p._p.getparent().remove(p._p)
+        for t in list(fcell.tables): t._tbl.getparent().remove(t._tbl)
+        fcell.add_paragraph()
+        rewrite_stamp(ftbl, is_first, START_SHEET + idx, total, field=True)
+        make_par(sink, "BODYcont", "", ctx["P"])   # верхний воздух на каждом листе
+        for bl in pg: render_block(sink, bl, ctx)
+        par = sink.add_paragraph(); par._p.insert(0, _ppr(ind=_el("w:ind", left=0, right=0))); par.add_run("")._r.insert(0, _rpr(sz=2))
+        if sec_p is not None:
+            spPr = sec_p.find(qn("w:pPr"))
+            sp = spPr.find(qn("w:spacing"))
+            if sp is None: sp = _el("w:spacing"); spPr.insert(0, sp)
+            sp.set(qn("w:line"), "20"); sp.set(qn("w:lineRule"), "exact")
+            body.insert(len(body) - 1, sec_p)
         if debug:
             fill = sum(block_h(b, ctx) for b in pg)
             print(f"  лист {START_SHEET+idx:2d}: {fill:6.1f} мм | {','.join(b['k'] for b in pg)[:80]}")
