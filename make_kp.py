@@ -12,7 +12,8 @@ curseach (DevSecOps DAST-сканер REST API). Берёт за образец 
 Ключи: --example ПУТЬ --out ПУТЬ --code КП.09.02.07.243.17
        --student "Н.И.Кузнецов" --supervisor "А.Г.Сальманов" --start-sheet 2
 """
-import argparse, copy, math, os, re, struct, sys, urllib.request
+import argparse, copy, math, os, re, struct, sys, urllib.request, zipfile
+from lxml import etree
 from pathlib import Path
 from docx import Document
 from docx.shared import Pt, Cm, Mm, RGBColor
@@ -982,36 +983,38 @@ def gost_stamp(tbl, nstamp):
                 for a in ("ascii", "hAnsi", "eastAsia", "cs"): rf.set(qn("w:" + a), GOST_FONT)
                 for r in par.runs: _gost_run(r)
 
-def _page_field_run():
+def _page_field_run(cached="2"):
     r = OxmlElement("w:r")
     b = _el("w:fldChar", fldCharType="begin")
     i = _el("w:instrText"); i.set(qn("xml:space"), "preserve"); i.text = " PAGE "
     sep = _el("w:fldChar", fldCharType="separate")
-    t = _el("w:t"); t.text = "2"
+    t = _el("w:t"); t.text = str(cached)
     e = _el("w:fldChar", fldCharType="end")
     for x in (b, i, sep, t, e): r.append(x)
     return r
 
-def set_cell_field(cell):
+def set_cell_field(cell, cached="2"):
     for p in list(cell.paragraphs): p._p.getparent().remove(p._p)
     par = cell.add_paragraph(); par._p.insert(0, _ppr(jc="center", ind=_el("w:ind", left=0, right=0)))
-    par._p.append(_page_field_run())
+    par._p.append(_page_field_run(cached))
 
 class BodySink:
-    # адаптер: контент рендерится прямо в тело (рамка теперь в колонтитуле)
+    # адаптер: контент рендерится прямо в тело (рамка — pgBorders, штамп — нижний колонтитул)
     def __init__(self, doc): self._doc = doc
     def add_paragraph(self, text="", style=None): return self._doc.add_paragraph(text, style)
     def add_table(self, rows, cols):
-        t = self._doc.add_table(rows, cols)
-        self._doc.add_paragraph()
-        return t
+        return self._doc.add_table(rows, cols)
 
-def float_frame(frame, x_tw, y_tw):
-    tblPr = frame.find(qn("w:tblPr"))
-    tp = _el("w:tblpPr", vertAnchor="page", horzAnchor="page",
-             tblpX=str(x_tw), tblpY=str(y_tw),
-             leftFromText="0", rightFromText="0", topFromText="0", bottomFromText="0")
-    tblPr.insert(0, tp)
+def add_pg_borders(sectPr):
+    # внешняя рамка листа — границы страницы (рисуются во всех просмотрщиках, не двигаются)
+    old = sectPr.find(qn("w:pgBorders"))
+    if old is not None: sectPr.remove(old)
+    pb = OxmlElement("w:pgBorders")
+    pb.set(qn("w:offsetFrom"), "page")
+    for edge, space in (("top", 21), ("left", 21), ("bottom", 0), ("right", 19)):
+        pb.append(_el("w:" + edge, val="single", sz=18, space=space, color="000000"))
+    sectPr.find(qn("w:pgMar")).addnext(pb)   # порядок схемы: pgMar -> pgBorders -> pgNumType -> cols
+    return pb
 
 def configure_sect(sectPr, is_first, idx, top_tw):
     t = sectPr.find(qn("w:type"))
@@ -1023,10 +1026,40 @@ def configure_sect(sectPr, is_first, idx, top_tw):
     if top_tw == 240 and not is_first: bottom = 1236
     mar.set(qn("w:top"), str(top_tw)); mar.set(qn("w:left"), str(left))
     mar.set(qn("w:right"), str(right)); mar.set(qn("w:bottom"), str(bottom))
+    mar.set(qn("w:footer"), "113"); mar.set(qn("w:header"), "0")
+    add_pg_borders(sectPr)
     if idx == 0:
         pn = sectPr.find(qn("w:pgNumType"))
-        if pn is None: pn = _el("w:pgNumType"); sectPr.append(pn)
+        if pn is None:
+            pn = _el("w:pgNumType"); sectPr.find(qn("w:pgBorders")).addnext(pn)
         pn.set(qn("w:start"), str(START_SHEET))
+
+def stamp_footer(sec, frame_proto, is_first, page_no, total):
+    # штамп — ОБЫЧНАЯ (не плавающая) таблица в нижнем колонтитуле, строки из примера байт-в-байт
+    ftr = sec.footer; ftr.is_linked_to_previous = False
+    fe = ftr._element
+    for child in list(fe): fe.remove(child)
+    frame = copy.deepcopy(frame_proto)
+    fe.append(frame)
+    tbl = Table(frame, ftr)
+    rewrite_stamp(tbl, is_first, page_no, total, field=True)
+    frame.remove(frame.findall(qn("w:tr"))[0])          # убрать контентную строку — только штамп
+    tblPr = frame.find(qn("w:tblPr"))
+    tp = tblPr.find(qn("w:tblpPr"))
+    if tp is not None: tblPr.remove(tp)                 # НИКАКИХ плавающих таблиц
+    sectPr = sec._sectPr
+    pgW = int(sectPr.find(qn("w:pgSz")).get(qn("w:w")))
+    left = int(sectPr.find(qn("w:pgMar")).get(qn("w:left")))
+    width = sum(int(gc.get(qn("w:w"))) for gc in frame.find(qn("w:tblGrid")).findall(qn("w:gridCol")))
+    right_inner = pgW - 19 * 20 - 23                    # внутренняя кромка правой рамки (space=19pt, sz=18)
+    ind = tblPr.find(qn("w:tblInd"))
+    if ind is None: ind = _el("w:tblInd", w=0, type="dxa"); tblPr.insert(0, ind)
+    ind.set(qn("w:w"), str(right_inner - width - left)); ind.set(qn("w:type"), "dxa")
+    p = OxmlElement("w:p"); pPr = OxmlElement("w:pPr")  # хвостовой абзац колонтитула ровно 1пт
+    pPr.append(_el("w:spacing", before=0, after=0, line=20, lineRule="exact"))
+    rPr = OxmlElement("w:rPr"); rPr.append(_el("w:sz", val=2)); pPr.append(rPr); p.append(pPr)
+    fe.append(p)
+    return tbl
 
 def rewrite_stamp(tbl, forma2, page_no, total, field=False):
     rows = tbl.rows
@@ -1036,12 +1069,12 @@ def rewrite_stamp(tbl, forma2, page_no, total, field=False):
         if rows[5].cells[0].text.strip() == "Проверил":  set_cell_text(rows[5].cells[2], SUPERVISOR)
         set_cell_text(rows[4].cells[5], TITLE_LINES)
         set_cell_text(rows[6].cells[6], COLLEGE)
-        if rows[4].cells[9].text.strip() == "Лист":   (set_cell_field(rows[5].cells[9]) if field else set_cell_text(rows[5].cells[9], str(START_SHEET)))
+        if rows[4].cells[9].text.strip() == "Лист":   (set_cell_field(rows[5].cells[9], START_SHEET) if field else set_cell_text(rows[5].cells[9], str(START_SHEET)))
         if rows[4].cells[10].text.strip() == "Листов": set_cell_text(rows[5].cells[10], str(total))
         gost_stamp(tbl, 1)
     else:
         set_cell_text(rows[1].cells[5], DOC_CODE)
-        (set_cell_field(rows[2].cells[6]) if field else set_cell_text(rows[2].cells[6], str(page_no)))
+        (set_cell_field(rows[2].cells[6], page_no) if field else set_cell_text(rows[2].cells[6], str(page_no)))
         gost_stamp(tbl, 1)
 
 # --------------------------- СБОРКА ------------------------------------------
@@ -1066,6 +1099,18 @@ def tiny_para(proto=None):
     p = OxmlElement("w:p"); pPr = OxmlElement("w:pPr")
     rPr = OxmlElement("w:rPr"); rPr.append(_el("w:sz", val=2)); pPr.append(rPr); p.append(pPr)
     return p
+
+def _scrub_fonttable(path):
+    zin = zipfile.ZipFile(path); data = {n: zin.read(n) for n in zin.namelist()}; zin.close()
+    ft = data.get("word/fontTable.xml")
+    if ft and b"Arial Narrow" in ft:
+        root = etree.fromstring(ft)
+        for f in root.findall(qn("w:font")):
+            if f.get(qn("w:name")) == "Arial Narrow": root.remove(f)
+        data["word/fontTable.xml"] = etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True)
+        zout = zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED)
+        for n, b in data.items(): zout.writestr(n, b)
+        zout.close()
 
 def build(example: Path, out: Path, debug=False):
     doc = Document(str(example))
@@ -1115,23 +1160,9 @@ def build(example: Path, out: Path, debug=False):
             sec_p = None; sectPr = final_sect; top_tw = 240
         configure_sect(sectPr, is_first, idx, top_tw)
         sec = Section(sectPr, doc.part)
-        hdr = sec.header; hdr.is_linked_to_previous = False
-        hp = hdr._element
-        for p in list(hp.findall(qn("w:p"))): hp.remove(p)
-        hp.append(tiny_para())
-        frame = copy.deepcopy(forma2 if is_first else forma2a)
-        float_frame(frame, 992 + (203 if is_first else 173), top_tw)
-        hp.append(frame)
-        hp.append(tiny_para())
-        ftbl = Table(frame, hdr)
-        fcell = ftbl.rows[0].cells[0]
-        for p in list(fcell.paragraphs): p._p.getparent().remove(p._p)
-        for t in list(fcell.tables): t._tbl.getparent().remove(t._tbl)
-        fcell.add_paragraph()
-        rewrite_stamp(ftbl, is_first, START_SHEET + idx, total, field=True)
+        stamp_footer(sec, forma2 if is_first else forma2a, is_first, START_SHEET + idx, total)
         make_par(sink, "BODYcont", "", ctx["P"])   # верхний воздух на каждом листе
         for bl in pg: render_block(sink, bl, ctx)
-        par = sink.add_paragraph(); par._p.insert(0, _ppr(ind=_el("w:ind", left=0, right=0))); par.add_run("")._r.insert(0, _rpr(sz=2))
         if sec_p is not None:
             spPr = sec_p.find(qn("w:pPr"))
             sp = spPr.find(qn("w:spacing"))
@@ -1145,7 +1176,7 @@ def build(example: Path, out: Path, debug=False):
     cp.title = "Курсовой проект: сканер безопасности REST API"
     cp.subject = "Пояснительная записка, " + DOC_CODE; cp.author = STUDENT
     cp.comments = "Сгенерировано make_kp.py по проекту curseach (оформление из примера)"
-    doc.save(str(out)); print("Готово:", out.resolve()); return out
+    doc.save(str(out)); _scrub_fonttable(out); print("Готово:", out.resolve()); return out
 
 def main():
     global DOC_CODE, STUDENT, SUPERVISOR, START_SHEET
