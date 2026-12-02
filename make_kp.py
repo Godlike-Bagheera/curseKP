@@ -607,7 +607,7 @@ def block_h(bl, ctx):
         if p: iw, ih = img_px(p); hcm = w * ih / iw
         else: hcm = 6
         return hcm * 10 + 2 * H_ONE + 2
-    if k == "toc": return ctx.get("toc_h", 170)
+    if k == "toc": return bl["toc_h"] if "toc_h" in bl else ctx.get("toc_h", 170)
     return 10
 
 def prenumber(blocks):
@@ -654,7 +654,24 @@ def paginate(blocks, ctx):
                     iw, ih = img_px(p); bl = dict(bl); bl["w_override"] = max(6.0, (budget() - 16) / 10 * iw / ih); h = block_h(bl, ctx)
             if fill + h > budget() and fill > 0: flush()
             place(bl, h); i += 1; continue
-        if k in ("b", "n", "src", "toc"):
+        if k == "toc":
+            ents = bl.get("entries")
+            n = len(ents) if ents is not None else ctx.get("toc_n", 0)
+            eh = H_BODY; th = 14.0; placed = 0; first = True
+            while placed < n:
+                rem = budget() - fill; cap = th if first else 0.0
+                take = int((rem - cap) // eh)
+                if take < 1:
+                    if fill > 0: flush(); continue
+                    take = 1
+                take = min(take, n - placed)
+                chunk = ents[placed:placed + take] if ents is not None else None
+                hh = cap + take * eh
+                place(dict(bl, entries=chunk, toc_first=first, toc_h=hh), hh)
+                placed += take; first = False
+                if placed < n: flush()
+            i += 1; continue
+        if k in ("b", "n", "src"):
             if fill + h > budget() and fill > 0: flush()
             place(bl, h); i += 1; continue
         if k == "p":
@@ -836,8 +853,8 @@ def extract_protos(doc):
     P["TCAP"]     = (_PP(jc="left", left=0, first=0, before=85, after=57, keep=True), _R())
     P["FCAP"]     = (_PP(jc="center", left=0, right=0, before=57, after=142), _R())
     P["IMG"]      = (_PP(jc="center", left=0, right=0, before=113, keep=True), None)
-    P["TOC"]      = (_PP(jc="left", first=0, tabs=copy.deepcopy(_tabs)), _R())
-    P["TOC2"]     = (_PP(jc="left", left=561, first=0, tabs=copy.deepcopy(_tabs)), _R())
+    P["TOC"]      = (_PP(jc="left", first=0, line=360, tabs=copy.deepcopy(_tabs)), _R())
+    P["TOC2"]     = (_PP(jc="left", left=161, first=0, line=360, tabs=copy.deepcopy(_tabs)), _R())
     P["TCELL"]    = (_PP(jc="left", left=0, right=0), _R(sz=24))
     P["TCELLH"]   = (_PP(jc="center", left=0, right=0), _R(sz=24))
     return P
@@ -910,8 +927,9 @@ def render_block(cell, bl, ctx):
         else: make_par(cell, "FCAP", f"[место для рисунка {bl['num']}]", P)
         make_par(cell, "FCAP", f"Рисунок {bl['num']} — {bl['cap']}", P)
     elif k == "toc":
-        make_par(cell, "H1", "Содержание", P)
-        for t, lvl, sheet in bl.get("entries", []):
+        if bl.get("toc_first", True):
+            make_par(cell, "H1", "Содержание", P)
+        for t, lvl, sheet in bl.get("entries") or []:
             make_par(cell, "TOC2" if lvl else "TOC", f"{t}\t{sheet}", P)
 
 
@@ -1028,7 +1046,7 @@ def build(example: Path, out: Path, debug=False):
     body.insert(0, tiny_para(first_para))
     blocks = content(); prenumber(blocks)
     ctx["img"] = {k: resolve_image(k) for k in IMAGES}
-    entries = toc_entries(blocks); ctx["toc_h"] = 14 + len(entries) * 7.1
+    entries = toc_entries(blocks); ctx["toc_n"] = len(entries); ctx["toc_h"] = 14 + len(entries) * H_BODY
     pages1, heads1 = paginate(blocks, ctx)
     toc_bl = next(b for b in blocks if b["k"] == "toc")
     toc_bl["entries"] = [(t, lvl, heads1[t]) for t, lvl in entries]
