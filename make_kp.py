@@ -999,196 +999,144 @@ def set_cell_field(cell, cached="2"):
     par._p.append(_page_field_run(cached))
 
 class BodySink:
-    # адаптер: контент рендерится прямо в тело (рамка — pgBorders, штамп — нижний колонтитул)
     def __init__(self, doc): self._doc = doc
     def add_paragraph(self, text="", style=None): return self._doc.add_paragraph(text, style)
-    def add_table(self, rows, cols):
-        return self._doc.add_table(rows, cols)
+    def add_table(self, rows, cols): return self._doc.add_table(rows, cols)
 
-def add_pg_borders(sectPr):
-    # внешняя рамка листа — границы страницы (рисуются во всех просмотрщиках, не двигаются)
-    old = sectPr.find(qn("w:pgBorders"))
-    if old is not None: sectPr.remove(old)
-    pb = OxmlElement("w:pgBorders")
-    pb.set(qn("w:offsetFrom"), "page")
-    for edge, space in (("top", 21), ("left", 21), ("bottom", 0), ("right", 19)):
-        pb.append(_el("w:" + edge, val="single", sz=18, space=space, color="000000"))
-    sectPr.find(qn("w:pgMar")).addnext(pb)   # порядок схемы: pgMar -> pgBorders -> pgNumType -> cols
-    return pb
+NEW_EXAMPLE_NAME = "otchet_pp05_tatitneft.docx"
+HDR_FIRST="rId9"; FTR_FIRST="rId11"; HDR_NEXT="rId10"; FTR_NEXT="rId12"
 
-def configure_sect(sectPr, is_first, idx, top_tw):
-    t = sectPr.find(qn("w:type"))
-    if t is None: t = _el("w:type"); sectPr.insert(0, t)
-    t.set(qn("w:val"), "nextPage")
-    mar = sectPr.find(qn("w:pgMar"))
-    if is_first: left, right, bottom = 1303, 337, 2734
-    else:        left, right, bottom = 1273, 366, 1296
-    if top_tw == 240 and not is_first: bottom = 1236
-    mar.set(qn("w:top"), str(top_tw)); mar.set(qn("w:left"), str(left))
-    mar.set(qn("w:right"), str(right)); mar.set(qn("w:bottom"), str(bottom))
-    mar.set(qn("w:footer"), "113"); mar.set(qn("w:header"), "0")
-    add_pg_borders(sectPr)
-    if idx == 0:
-        pn = sectPr.find(qn("w:pgNumType"))
-        if pn is None:
-            pn = _el("w:pgNumType"); sectPr.find(qn("w:pgBorders")).addnext(pn)
-        pn.set(qn("w:start"), str(START_SHEET))
+def configure_sect(sectPr, is_first, idx):
+    for c in list(sectPr): sectPr.remove(c)
+    hr=_el("w:headerReference", type="default"); hr.set(qn("r:id"), HDR_FIRST if is_first else HDR_NEXT)
+    fr=_el("w:footerReference", type="default"); fr.set(qn("r:id"), FTR_FIRST if is_first else FTR_NEXT)
+    sectPr.append(hr); sectPr.append(fr)
+    sectPr.append(_el("w:type", val="nextPage"))
+    sectPr.append(_el("w:pgSz", w=11906, h=16838))
+    if is_first: top,left,right,bottom=851,1418,567,1985
+    else:        top,left,right,bottom=737,1304,567,1701
+    sectPr.append(_el("w:pgMar", top=top,left=left,right=right,bottom=bottom,header=567,footer=567,gutter=0))
+    if idx==0: sectPr.append(_el("w:pgNumType", start=START_SHEET))
+    sectPr.append(_el("w:cols", space=708, num=1))
 
-def stamp_footer(sec, frame_proto, is_first, page_no, total):
-    # штамп — ОБЫЧНАЯ (не плавающая) таблица в нижнем колонтитуле, строки из примера байт-в-байт
-    ftr = sec.footer; ftr.is_linked_to_previous = False
-    fe = ftr._element
-    for child in list(fe): fe.remove(child)
-    frame = copy.deepcopy(frame_proto)
-    fe.append(frame)
-    tbl = Table(frame, ftr)
-    rewrite_stamp(tbl, is_first, page_no, total, field=True)
-    frame.remove(frame.findall(qn("w:tr"))[0])          # убрать контентную строку — только штамп
-    tblPr = frame.find(qn("w:tblPr"))
-    tp = tblPr.find(qn("w:tblpPr"))
-    if tp is not None: tblPr.remove(tp)                 # НИКАКИХ плавающих таблиц
-    sectPr = sec._sectPr
-    pgW = int(sectPr.find(qn("w:pgSz")).get(qn("w:w")))
-    left = int(sectPr.find(qn("w:pgMar")).get(qn("w:left")))
-    width = sum(int(gc.get(qn("w:w"))) for gc in frame.find(qn("w:tblGrid")).findall(qn("w:gridCol")))
-    right_inner = pgW - 19 * 20 - 23                    # внутренняя кромка правой рамки (space=19pt, sz=18)
-    ind = tblPr.find(qn("w:tblInd"))
-    if ind is None: ind = _el("w:tblInd", w=0, type="dxa"); tblPr.insert(0, ind)
-    ind.set(qn("w:w"), str(right_inner - width - left)); ind.set(qn("w:type"), "dxa")
-    p = OxmlElement("w:p"); pPr = OxmlElement("w:pPr")  # хвостовой абзац колонтитула ровно 1пт
-    pPr.append(_el("w:spacing", before=0, after=0, line=20, lineRule="exact"))
-    rPr = OxmlElement("w:rPr"); rPr.append(_el("w:sz", val=2)); pPr.append(rPr); p.append(pPr)
-    fe.append(p)
-    return tbl
+def _fill_txbx(tbc, lines):
+    ps=tbc.findall(qn("w:p"))
+    if not ps: return
+    tmpl=copy.deepcopy(ps[0]); rpr=None
+    for r in tmpl.findall(qn("w:r")):
+        if rpr is None:
+            rp=r.find(qn("w:rPr"))
+            if rp is not None: rpr=copy.deepcopy(rp)
+        tmpl.remove(r)
+    for p in ps: tbc.remove(p)
+    for ln in lines:
+        p=copy.deepcopy(tmpl); r=OxmlElement("w:r")
+        if rpr is not None: r.append(copy.deepcopy(rpr))
+        t=OxmlElement("w:t"); t.set(qn("xml:space"),"preserve"); t.text=ln
+        r.append(t); p.append(r); tbc.append(p)
 
-def rewrite_stamp(tbl, forma2, page_no, total, field=False):
-    rows = tbl.rows
-    if forma2:
-        set_cell_text(rows[1].cells[5], DOC_CODE)
-        if rows[4].cells[0].text.strip() == "Разработал": set_cell_text(rows[4].cells[2], STUDENT)
-        if rows[5].cells[0].text.strip() == "Проверил":  set_cell_text(rows[5].cells[2], SUPERVISOR)
-        set_cell_text(rows[4].cells[5], TITLE_LINES)
-        set_cell_text(rows[6].cells[6], COLLEGE)
-        if rows[4].cells[9].text.strip() == "Лист":   (set_cell_field(rows[5].cells[9], START_SHEET) if field else set_cell_text(rows[5].cells[9], str(START_SHEET)))
-        if rows[4].cells[10].text.strip() == "Листов": set_cell_text(rows[5].cells[10], str(total))
-        gost_stamp(tbl, 1)
-    else:
-        set_cell_text(rows[1].cells[5], DOC_CODE)
-        (set_cell_field(rows[2].cells[6], page_no) if field else set_cell_text(rows[2].cells[6], str(page_no)))
-        gost_stamp(tbl, 1)
+def _postprocess(out, total):
+    zin=zipfile.ZipFile(out); data={n:zin.read(n) for n in zin.namelist()}; zin.close()
+    mapping={"К.Р. Габдуллин":[STUDENT],"А.Г. Сальманов":[SUPERVISOR],
+             "ПП.09.02.07.243.06":[DOC_CODE],"28":[str(total)],
+             "Отчет по производственной практике":list(TITLE_LINES)}
+    for part in ("word/footer1.xml","word/header2.xml"):
+        if part not in data: continue
+        root=etree.fromstring(data[part])
+        for tbc in root.iter(qn("w:txbxContent")):
+            txt="".join(t.text or "" for t in tbc.findall(".//"+qn("w:t")))
+            if txt in mapping: _fill_txbx(tbc, mapping[txt])
+        data[part]=etree.tostring(root,xml_declaration=True,encoding="UTF-8",standalone=True)
+    st=etree.fromstring(data["word/styles.xml"])
+    for shd in list(st.iter(qn("w:shd"))):
+        if (shd.get(qn("w:fill")) or "").upper()=="F2F2F2": shd.getparent().remove(shd)
+    for col in st.iter(qn("w:color")):
+        if (col.get(qn("w:val")) or "").upper()=="F2F2F2": col.set(qn("w:val"),"000000")
+    for tsp in list(st.iter(qn("w:tblStylePr"))): tsp.getparent().remove(tsp)
+    if not any(s.get(qn("w:styleId"))=="TableParagraph" for s in st.findall(qn("w:style"))):
+        s=OxmlElement("w:style"); s.set(qn("w:type"),"paragraph"); s.set(qn("w:customStyle"),"1"); s.set(qn("w:styleId"),"TableParagraph")
+        s.append(_el("w:name",val="Table Paragraph"))
+        rpr=OxmlElement("w:rPr"); rf=OxmlElement("w:rFonts")
+        for a in ("ascii","hAnsi","eastAsia","cs"): rf.set(qn("w:"+a),"Times New Roman")
+        rpr.append(rf); s.append(rpr); st.append(s)
+    data["word/styles.xml"]=etree.tostring(st,xml_declaration=True,encoding="UTF-8",standalone=True)
+    ft=data.get("word/fontTable.xml")
+    if ft and b"Arial Narrow" in ft:
+        r=etree.fromstring(ft)
+        for f in r.findall(qn("w:font")):
+            if f.get(qn("w:name"))=="Arial Narrow": r.remove(f)
+        data["word/fontTable.xml"]=etree.tostring(r,xml_declaration=True,encoding="UTF-8",standalone=True)
+    zout=zipfile.ZipFile(out,"w",zipfile.ZIP_DEFLATED)
+    for n,b in data.items(): zout.writestr(n,b)
+    zout.close()
 
-# --------------------------- СБОРКА ------------------------------------------
 def find_example(explicit):
     if explicit:
-        p = Path(explicit)
-        if not p.exists(): sys.exit("Не найден файл: " + str(p))
+        p=Path(explicit)
+        if not p.exists(): sys.exit("Не найден файл: "+str(p))
         return p
-    for p in sorted(Path.cwd().glob("*.docx")):
-        if p.name == OUT_NAME or p.name.startswith("~$"): continue
-        try:
-            d = Document(str(p))
-            for t in d.tables[:4]:
-                texts = [c.text for row in t.rows for c in row.cells]
-                if any("Изм." in x for x in texts) and any("Лист" in x for x in texts): return p
-        except Exception: continue
-    sys.exit("В текущей папке не найден пример .docx с рамкой ГОСТ. "
-             "Положите рядом отчёт из curseKP или укажите --example ПУТЬ.")
+    p=Path.cwd()/NEW_EXAMPLE_NAME
+    if p.exists(): return p
+    sys.exit("Положите рядом "+NEW_EXAMPLE_NAME+" или укажите --example.")
 
 def tiny_para(proto=None):
     if proto is not None: return copy.deepcopy(proto)
-    p = OxmlElement("w:p"); pPr = OxmlElement("w:pPr")
-    rPr = OxmlElement("w:rPr"); rPr.append(_el("w:sz", val=2)); pPr.append(rPr); p.append(pPr)
+    p=OxmlElement("w:p"); pPr=OxmlElement("w:pPr")
+    rPr=OxmlElement("w:rPr"); rPr.append(_el("w:sz",val=2)); pPr.append(rPr); p.append(pPr)
     return p
 
-def _scrub_fonttable(path):
-    zin = zipfile.ZipFile(path); data = {n: zin.read(n) for n in zin.namelist()}; zin.close()
-    ft = data.get("word/fontTable.xml")
-    if ft and b"Arial Narrow" in ft:
-        root = etree.fromstring(ft)
-        for f in root.findall(qn("w:font")):
-            if f.get(qn("w:name")) == "Arial Narrow": root.remove(f)
-        data["word/fontTable.xml"] = etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True)
-        zout = zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED)
-        for n, b in data.items(): zout.writestr(n, b)
-        zout.close()
-
-def build(example: Path, out: Path, debug=False):
-    doc = Document(str(example))
-    body = doc.element.body
-    ctx = {"P": extract_protos(doc)}
-    forma2 = forma2a = None
-    def has_stamp(t):
-        texts = [c.text for row in t.rows for c in row.cells]
-        return any("Изм." in x for x in texts) and any("Лист" in x for x in texts)
-    for t in doc.tables:
-        if has_stamp(t):
-            if len(t.columns) >= 10 and forma2 is None: forma2 = copy.deepcopy(t._tbl)
-            elif len(t.columns) < 10 and forma2a is None: forma2a = copy.deepcopy(t._tbl)
-    if forma2 is None or forma2a is None: sys.exit("В примере не найдены штампы форма 2 / форма 2а.")
-    sect_first = sect_next = first_para = None
-    for child in list(body):
-        if child.tag == qn("w:p"):
-            ppr = child.find(qn("w:pPr"))
-            if ppr is not None and ppr.find(qn("w:sectPr")) is not None:
-                if sect_first is None: sect_first = copy.deepcopy(child)
-                else: sect_next = copy.deepcopy(child)
-            elif first_para is None and not child.findall(qn("w:r")): first_para = copy.deepcopy(child)
-    if sect_next is None: sect_next = copy.deepcopy(sect_first)
-    final_sect = body.find(qn("w:sectPr"))
+def build(example, out, debug=False):
+    doc=Document(str(example)); body=doc.element.body
+    ctx={"P":extract_protos(doc)}
+    blocks=content(); prenumber(blocks)
+    ctx["img"]={k:resolve_image(k) for k in IMAGES}
+    entries=toc_entries(blocks); ctx["toc_n"]=len(entries); ctx["toc_h"]=18+len(entries)*H_BODY
+    pages1,heads1=paginate(blocks,ctx)
+    toc_bl=next(b for b in blocks if b["k"]=="toc")
+    toc_bl["entries"]=[(t,lvl,heads1[t]) for t,lvl in entries]
+    pages,heads=paginate(blocks,ctx)
+    if heads!=heads1:
+        toc_bl["entries"]=[(t,lvl,heads[t]) for t,lvl in entries]; pages,heads=paginate(blocks,ctx)
+    total=START_SHEET+len(pages)-1
+    print(f"Листов: {len(pages)} (листы {START_SHEET}–{total}), всего с титулом: {total}")
+    final_sect=body.find(qn("w:sectPr"))
     for child in list(body):
         if child is not final_sect: body.remove(child)
-    body.insert(0, tiny_para(first_para))
-    blocks = content(); prenumber(blocks)
-    ctx["img"] = {k: resolve_image(k) for k in IMAGES}
-    entries = toc_entries(blocks); ctx["toc_n"] = len(entries); ctx["toc_h"] = 18 + len(entries) * H_BODY
-    pages1, heads1 = paginate(blocks, ctx)
-    toc_bl = next(b for b in blocks if b["k"] == "toc")
-    toc_bl["entries"] = [(t, lvl, heads1[t]) for t, lvl in entries]
-    pages, heads = paginate(blocks, ctx)
-    if heads != heads1:
-        toc_bl["entries"] = [(t, lvl, heads[t]) for t, lvl in entries]; pages, heads = paginate(blocks, ctx)
-    total = START_SHEET + len(pages) - 1
-    print(f"Листов: {len(pages)} (листы {START_SHEET}–{total}), всего с титулом: {total}")
-    sink = BodySink(doc)
-    for idx, pg in enumerate(pages):
-        is_first = (idx == 0)
-        if idx < len(pages) - 1:
-            sec_p = copy.deepcopy(sect_first if is_first else sect_next)
-            sectPr = sec_p.find(qn("w:pPr")).find(qn("w:sectPr"))
-            top_tw = 180
+    body.insert(0, tiny_para())
+    sink=BodySink(doc)
+    for idx,pg in enumerate(pages):
+        is_first=(idx==0)
+        if idx<len(pages)-1:
+            sec_p=OxmlElement("w:p"); pPr=OxmlElement("w:pPr")
+            pPr.append(_el("w:spacing",line=20,lineRule="exact"))
+            sectPr=OxmlElement("w:sectPr"); pPr.append(sectPr); sec_p.append(pPr)
         else:
-            sec_p = None; sectPr = final_sect; top_tw = 240
-        configure_sect(sectPr, is_first, idx, top_tw)
-        sec = Section(sectPr, doc.part)
-        stamp_footer(sec, forma2 if is_first else forma2a, is_first, START_SHEET + idx, total)
-        make_par(sink, "BODYcont", "", ctx["P"])   # верхний воздух на каждом листе
-        for bl in pg: render_block(sink, bl, ctx)
-        if sec_p is not None:
-            spPr = sec_p.find(qn("w:pPr"))
-            sp = spPr.find(qn("w:spacing"))
-            if sp is None: sp = _el("w:spacing"); spPr.insert(0, sp)
-            sp.set(qn("w:line"), "20"); sp.set(qn("w:lineRule"), "exact")
-            body.insert(len(body) - 1, sec_p)
+            sec_p=None; sectPr=final_sect
+        configure_sect(sectPr,is_first,idx)
+        make_par(sink,"BODYcont","",ctx["P"])
+        for bl in pg: render_block(sink,bl,ctx)
+        if sec_p is not None: body.insert(len(body)-1, sec_p)
         if debug:
-            fill = sum(block_h(b, ctx) for b in pg)
+            fill=sum(block_h(b,ctx) for b in pg)
             print(f"  лист {START_SHEET+idx:2d}: {fill:6.1f} мм | {','.join(b['k'] for b in pg)[:80]}")
-    cp = doc.core_properties
-    cp.title = "Курсовой проект: сканер безопасности REST API"
-    cp.subject = "Пояснительная записка, " + DOC_CODE; cp.author = STUDENT
-    cp.comments = "Сгенерировано make_kp.py по проекту curseach (оформление из примера)"
-    doc.save(str(out)); _scrub_fonttable(out); print("Готово:", out.resolve()); return out
+    cp=doc.core_properties
+    cp.title="Курсовой проект: сканер безопасности REST API"
+    cp.subject="Пояснительная записка, "+DOC_CODE; cp.author=STUDENT
+    cp.comments="Сгенерировано make_kp.py (рамки/штампы из образца otchet_pp05_tatitneft.docx)"
+    doc.save(str(out)); _postprocess(out,total)
+    print("Готово:",out.resolve()); return out
 
 def main():
-    global DOC_CODE, STUDENT, SUPERVISOR, START_SHEET
-    ap = argparse.ArgumentParser(description="Генератор ПЗ КП: текст новый, оформление 1-в-1 из примера (рамки ГОСТ, GOST type B)")
-    ap.add_argument("--example"); ap.add_argument("--out", default=OUT_NAME)
-    ap.add_argument("--code", default=DOC_CODE); ap.add_argument("--student", default=STUDENT)
-    ap.add_argument("--supervisor", default=SUPERVISOR); ap.add_argument("--start-sheet", type=int, default=START_SHEET)
-    ap.add_argument("--debug", action="store_true")
-    a = ap.parse_args()
-    DOC_CODE, STUDENT, SUPERVISOR, START_SHEET = a.code, a.student, a.supervisor, a.start_sheet
-    ex = find_example(a.example); print("Пример:", ex.name)
-    build(ex, Path(a.out), a.debug)
+    global DOC_CODE,STUDENT,SUPERVISOR,START_SHEET
+    ap=argparse.ArgumentParser(description="Генератор ПЗ КП")
+    ap.add_argument("--example"); ap.add_argument("--out",default=OUT_NAME)
+    ap.add_argument("--code",default=DOC_CODE); ap.add_argument("--student",default=STUDENT)
+    ap.add_argument("--supervisor",default=SUPERVISOR); ap.add_argument("--start-sheet",type=int,default=START_SHEET)
+    ap.add_argument("--debug",action="store_true")
+    a=ap.parse_args()
+    DOC_CODE,STUDENT,SUPERVISOR,START_SHEET=a.code,a.student,a.supervisor,a.start_sheet
+    ex=find_example(a.example); print("Пример:",ex.name)
+    build(ex,Path(a.out),a.debug)
 
-if __name__ == "__main__":
+if __name__=="__main__":
     main()
