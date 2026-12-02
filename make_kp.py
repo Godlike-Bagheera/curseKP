@@ -54,8 +54,8 @@ H_CODE = 4.35     # Courier New 10 пт
 H_TROW = 4.9      # строка таблицы 12 пт (одна текстовая строка)
 CPL_BODY = 72     # символов в строке основного текста
 CPL_CODE = 82     # символов в строке листинга
-BUDGET_FIRST = 231.0   # мм контента на 1-м листе (форма 2)
-BUDGET       = 255.0   # мм контента на остальных (форма 2а)
+BUDGET_FIRST = 222.0   # мм контента на 1-м листе (форма 2)
+BUDGET       = 246.0   # мм контента на остальных (форма 2а)
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
@@ -657,7 +657,7 @@ def paginate(blocks, ctx):
         if k == "toc":
             ents = bl.get("entries")
             n = len(ents) if ents is not None else ctx.get("toc_n", 0)
-            eh = H_BODY; th = 14.0; placed = 0; first = True
+            eh = H_BODY; th = 18.0; placed = 0; first = True
             while placed < n:
                 rem = budget() - fill; cap = th if first else 0.0
                 take = int((rem - cap) // eh)
@@ -853,6 +853,7 @@ def extract_protos(doc):
     P["TCAP"]     = (_PP(jc="left", left=0, first=0, before=85, after=57, keep=True), _R())
     P["FCAP"]     = (_PP(jc="center", left=0, right=0, before=57, after=142), _R())
     P["IMG"]      = (_PP(jc="center", left=0, right=0, before=113, keep=True), None)
+    P["TOCTITLE"] = (_PP(jc="center", left=0, right=0, before=0, after=400, keep=True), _R(bold=True))
     P["TOC"]      = (_PP(jc="left", first=0, line=360, tabs=copy.deepcopy(_tabs)), _R())
     P["TOC2"]     = (_PP(jc="left", left=161, first=0, line=360, tabs=copy.deepcopy(_tabs)), _R())
     P["TCELL"]    = (_PP(jc="left", left=0, right=0), _R(sz=24))
@@ -928,7 +929,7 @@ def render_block(cell, bl, ctx):
         make_par(cell, "FCAP", f"Рисунок {bl['num']} — {bl['cap']}", P)
     elif k == "toc":
         if bl.get("toc_first", True):
-            make_par(cell, "H1", "Содержание", P)
+            make_par(cell, "TOCTITLE", "Содержание", P)
         for t, lvl, sheet in bl.get("entries") or []:
             make_par(cell, "TOC2" if lvl else "TOC", f"{t}\t{sheet}", P)
 
@@ -1046,7 +1047,7 @@ def build(example: Path, out: Path, debug=False):
     body.insert(0, tiny_para(first_para))
     blocks = content(); prenumber(blocks)
     ctx["img"] = {k: resolve_image(k) for k in IMAGES}
-    entries = toc_entries(blocks); ctx["toc_n"] = len(entries); ctx["toc_h"] = 14 + len(entries) * H_BODY
+    entries = toc_entries(blocks); ctx["toc_n"] = len(entries); ctx["toc_h"] = 18 + len(entries) * H_BODY
     pages1, heads1 = paginate(blocks, ctx)
     toc_bl = next(b for b in blocks if b["k"] == "toc")
     toc_bl["entries"] = [(t, lvl, heads1[t]) for t, lvl in entries]
@@ -1061,6 +1062,7 @@ def build(example: Path, out: Path, debug=False):
         tbl = doc.tables[-1]; cell = tbl.rows[0].cells[0]
         for p in list(cell.paragraphs): p._p.getparent().remove(p._p)
         for t in list(cell.tables): t._tbl.getparent().remove(t._tbl)
+        make_par(cell, "BODYcont", "", ctx["P"])   # верхний воздух на каждом листе
         for bl in pg: render_block(cell, bl, ctx)
         par = cell.add_paragraph(); par._p.insert(0, _ppr(ind=_el("w:ind", left=0, right=0))); par.add_run("")._r.insert(0, _rpr(sz=2))
         rewrite_stamp(tbl, idx == 0, START_SHEET + idx, total)
